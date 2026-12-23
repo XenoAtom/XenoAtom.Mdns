@@ -407,6 +407,21 @@ public class CardTests
     }
 
     [TestMethod]
+    public void Clock_that_is_corrected_all_the_time_is_no_sleep()
+    {
+        _network.CreateMachine("192.0.2.1/24").Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+        for (var i = 0; i < 200; i++)
+        {
+            _network.Time.Sleep(TimeSpan.FromSeconds(1));
+            _network.Send("192.0.2.9", 5353, Ask("other", DnsType.A));
+            _network.Advance(1);
+        }
+        Assert.HasCount(200, _network.Take(), "We say nothing");
+    }
+
+    [TestMethod]
     public void Many_addresses_are_all_told()
     {
         var addresses = Enumerable.Range(1, 200).Select(static i => $"192.0.2.{i}/24").ToArray();

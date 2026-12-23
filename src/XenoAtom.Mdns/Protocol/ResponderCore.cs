@@ -471,7 +471,7 @@ internal sealed class ResponderCore
     {
         var offset = GetClockOffset(now);
         var hasSlept = offset - _clockOffset > TimeSpan.TicksPerMinute;
-        if (hasSlept || offset < _clockOffset) _clockOffset = offset;
+        _clockOffset = offset; // Always, because a clock that is corrected again and again would look like a sleep in the end.
         if (!hasSlept || _isClosing) return false;
         foreach (var link in _links) link.Restart(now);
         return true;

@@ -14,7 +14,8 @@ internal sealed class SentMessages
 
     internal void Add(ReadOnlySpan<byte> message, ResponderLink link)
     {
-        ref var entry = ref _messages[_next++ % _messages.Length];
+        ref var entry = ref _messages[_next];
+        _next = (_next + 1) % _messages.Length;
         if (entry.Buffer is null || entry.Buffer.Length < message.Length) entry.Buffer = new byte[Math.Max(message.Length, 512)];
         message.CopyTo(entry.Buffer);
         entry.Length = message.Length;
