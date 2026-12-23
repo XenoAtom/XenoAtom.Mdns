@@ -32,6 +32,19 @@ internal sealed class DnsName : IEquatable<DnsName>
     /// <summary>Gets the first part, without its length.</summary>
     internal ReadOnlySpan<byte> FirstLabel => _bytes.AsSpan(1, _bytes[0]);
 
+    /// <summary>Gets whether it ends with <c>.local</c>.</summary>
+    internal bool IsLocal
+    {
+        get
+        {
+            for (var name = new DnsNameRef(_bytes, 0); name.FirstLabel.Length > 0; name = name.Parent)
+            {
+                if (name.Equals(Local)) return true;
+            }
+            return false;
+        }
+    }
+
     /// <summary>Puts one part in front of a name. The program has checked the part before.</summary>
     internal static DnsName Create(string label, DnsName parent)
     {

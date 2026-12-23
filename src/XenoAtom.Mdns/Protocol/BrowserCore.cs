@@ -311,7 +311,7 @@ internal sealed class BrowserCore : IDisposable
                     var text = service.Text ?? texts.GetValueOrDefault(key);
                     ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(all, (key.Item1, key.Item2, key.Port, text), out var isThere);
                     if (!isThere) entry = (service, []);
-                    foreach (var address in service.Host.Addresses) entry.Addresses.Add((GetRank(link, address), address.ToAddress(link.Index)));
+                    foreach (var address in service.Host.Addresses.All) entry.Addresses.Add((GetRank(link, address), address.ToAddress(link.Index)));
                 }
             }
         }

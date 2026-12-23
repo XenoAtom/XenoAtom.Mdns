@@ -193,13 +193,86 @@ public class BrowserTests
     public async Task Machine_with_the_lowest_priority_counts()
     {
         // RFC 6763, section 5, and RFC 2782. A service of mDNS has one normally.
-        var records = new[] { (20, "third"), (10, "first"), (10, "second") }.Select(static entry =>
-        {
-            var record = Srv(Service, entry.Item2, 80);
-            return new DnsRecord(record.Name, record.Type, record.Ttl, [0, (byte)entry.Item1, .. record.Data[2..]]);
-        });
-        Respond("192.0.2.9", [Ptr(Type, Service), .. records, Txt(Service), A("first", "192.0.2.9"), A("second", "192.0.2.10"), A("third", "192.0.2.11")]);
+        Respond("192.0.2.9", Ptr(Type, Service), WeightedSrv(Service, "third", 30, 9), WeightedSrv(Service, "first", 10, 0), WeightedSrv(Service, "second", 20, 9), Txt(Service), A("first", "192.0.2.9"), A("second", "192.0.2.10"), A("third", "192.0.2.11"));
         Assert.AreEqual("first.local", (await Find(1)).Single().HostName);
+    }
+
+    [TestMethod]
+    [DataRow(1, 3, 150)]
+    [DataRow(3, 1, 50)]
+    [DataRow(0, 0, 100)]
+    [DataRow(0, 65535, 200)]
+    public async Task Machines_with_the_same_priority_are_chosen_by_their_weight(int weight, int otherWeight, int expected)
+    {
+        // 200 services that are on both machines
+        var names = Enumerable.Range(0, 200).Select(static i => $"service {i}.{Type}").ToArray();
+        Respond("192.0.2.9", question => question.Type switch
+        {
+            DnsType.Ptr => [.. names.Select(static name => Ptr(Type, name)), A("first", "192.0.2.9"), A("other", "192.0.2.10")],
+            DnsType.Srv => [WeightedSrv(question.Name[..^6], "first", 10, weight), WeightedSrv(question.Name[..^6], "other", 10, otherWeight), Txt(question.Name[..^6]), A("first", "192.0.2.9"), A("other", "192.0.2.10")],
+            _ => [],
+        });
+        var found = await Find(3);
+        Assert.HasCount(200, found);
+        // The standard deviation is 7 at most, so this fails once in a billion times.
+        Assert.AreEqual(expected, found.Count(static instance => instance.HostName == "other.local"), 45);
+
+        // The same process always chooses the same one.
+        CollectionAssert.AreEqual(found.Select(static instance => instance.HostName).ToArray(), (await Find(3)).Select(static instance => instance.HostName).ToArray());
+    }
+
+    private static DnsRecord WeightedSrv(string name, string host, int priority, int weight)
+    {
+        var record = Srv(name, host, 80);
+        return new DnsRecord(record.Name, record.Type, record.Ttl, [(byte)(priority >> 8), (byte)priority, (byte)(weight >> 8), (byte)weight, .. record.Data[4..]]);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Service_can_be_on_another_machine_than_the_one_that_tells_it(bool isResolved)
+    {
+        // Such as a sleep proxy, or a program that announces a printer
+        Respond("192.0.2.1", question => question.Type switch
+        {
+            DnsType.Ptr => [Ptr(Type, Service), Srv(Service, "printer", 80), Txt(Service)],
+            DnsType.Srv => [Srv(Service, "printer", 80), Txt(Service)],
+            _ => [],
+        });
+        Respond("192.0.2.9", static question => question is { Type: DnsType.A, Name: "printer.local" } ? [A("printer", "192.0.2.9"), A("nobody-asked", "192.0.2.9")] : []);
+        var service = isResolved ? await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("lab-pc", Type, TimeSpan.FromSeconds(3)), 0.3) : (await Find(1)).Single();
+        Assert.AreEqual("lab-pc._melody._tcp at 192.0.2.9:80", service!.ToString());
+        Assert.HasCount(1, service.Addresses);
+    }
+
+    [TestMethod]
+    public async Task What_a_machine_says_about_itself_counts_before_what_others_say()
+    {
+        Respond("192.0.2.1", Ptr(Type, Service), Srv(Service, "x", 1), Txt(Service), A("x", "192.0.2.1"));
+        Respond("192.0.2.2", Ptr(Type, Service), Srv(Service, "x", 2), Txt(Service));
+        Respond("192.0.2.66", static question => question.Type == DnsType.A ? [A("x", "192.0.2.66")] : []);
+        Assert.AreEqual("192.0.2.1:1, 192.0.2.66:2", string.Join(", ", (await Find(1)).Select(static instance => $"{instance.Addresses.Single()}:{instance.Port}")));
+    }
+
+    [TestMethod]
+    public async Task What_others_say_counts_when_a_machine_tells_nothing_useful()
+    {
+        // Our card has no number, so the address for one cable is of no use.
+        Pc.Network.Update([new MdnsNetworkCard("eth0", "192.0.2.50/24")]);
+        Respond("192.0.2.9", static question => question.Type == DnsType.A ? [A("x", "192.0.2.9")] : []);
+        Respond("192.0.2.1", static question => [Ptr(Type, Service), Srv(Service, "x", 80), Txt(Service), A("x", "fe80::1")]);
+        Assert.AreEqual("192.0.2.9", (await Find(3)).Single().Addresses.Single().ToString());
+    }
+
+    [TestMethod]
+    public async Task Nothing_outside_of_local_is_asked_for()
+    {
+        // RFC 6762, section 3. The inspector checks it too.
+        var service = Srv(Service, "x", 80);
+        service = new DnsRecord(service.Name, service.Type, service.Ttl, [.. service.Data[..6], 3, .. "www"u8, 7, .. "example"u8, 0]);
+        Respond("192.0.2.1", Ptr(Type, Service), service, Txt(Service));
+        Assert.IsEmpty(await Find(3));
+        Assert.IsFalse(_network.Take().Any(static message => message.Socket is not null && Format(message.Bytes).Contains("example", StringComparison.Ordinal)));
     }
 
     [TestMethod]
@@ -247,6 +320,20 @@ public class BrowserTests
         var pc = await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("lab-pc", Type, TimeSpan.FromSeconds(3)), 1.3);
         Assert.IsEmpty(pc!.Text);
         Assert.HasCount(1, await Find(0.5), "And at the end of a search");
+    }
+
+    [TestMethod]
+    public async Task Text_whose_first_answer_is_lost_is_not_missing()
+    {
+        var questions = 0;
+        Respond("192.0.2.9", question => question.Type switch
+        {
+            DnsType.Ptr or DnsType.Srv => [Srv(Service, "other", 80), A("other", "192.0.2.9")],
+            DnsType.Txt when ++questions > 2 => [Txt(Service, "key=1f")], // The first one is in the question for the service.
+            _ => [],
+        });
+        var pc = await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("lab-pc", Type, TimeSpan.FromSeconds(3)), 1.3);
+        Assert.AreEqual("1f", pc!.GetText("key"));
     }
 
     [TestMethod]

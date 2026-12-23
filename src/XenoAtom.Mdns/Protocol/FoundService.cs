@@ -14,12 +14,8 @@ internal sealed class FoundSender(Peer source)
     /// <summary>How many services one machine can have. A stranger must not fill the memory.</summary>
     internal const int MaxServices = 256;
 
-    /// <summary>How many addresses of each kind a machine can have.</summary>
-    private const int MaxAddresses = 32;
-
     private readonly Dictionary<DnsName, FoundService> _services = new(DnsNameComparer.Instance);
     private readonly Dictionary<DnsName, FoundHost> _hosts = new(DnsNameComparer.Instance);
-    private long _stamp;
 
     internal Peer Source { get; } = source;
 
@@ -35,18 +31,23 @@ internal sealed class FoundSender(Peer source)
         Release(service.Host);
     }
 
-    /// <summary>Begins with the records of the next message. They replace older ones, and not each other.</summary>
-    internal void BeginMessage() => _stamp++;
+    internal bool TryFindHost(DnsNameRef name, [NotNullWhen(true)] out FoundHost? host) => _hosts.GetAlternateLookup<DnsNameRef>().TryGetValue(name, out host);
 
-    /// <summary>Sets on which machine and port a service is. When a message has several, the one with the lowest priority counts (RFC 6763, section 5).</summary>
-    internal void SetHost(FoundService service, DnsNameRef name, int port, int priority, long now)
+    /// <summary>Sets on which machine and port a service is. When a message has several, one of those with the lowest priority counts (RFC 6763, section 5).</summary>
+    /// <param name="service">The service.</param>
+    /// <param name="record">Its SRV record.</param>
+    /// <param name="stamp">The message. Its records replace older ones, and not each other.</param>
+    /// <param name="now">The time.</param>
+    internal void SetHost(FoundService service, DnsRecordRef record, long stamp, long now)
     {
-        if (service.HostStamp == _stamp && priority >= service.Priority) return;
-        service.HostStamp = _stamp;
-        service.Priority = priority;
+        var order = (record.Priority, GetWeightOrder(service, record));
+        if (service.HostStamp == stamp && order.CompareTo(service.HostOrder) >= 0) return;
+        service.HostStamp = stamp;
+        service.HostOrder = order;
+        var name = record.DataName;
         if (service.Host is null || !name.Equals(service.Host.Name))
         {
-            if (!_hosts.GetAlternateLookup<DnsNameRef>().TryGetValue(name, out var host))
+            if (!TryFindHost(name, out var host))
             {
                 host = new FoundHost(name.ToName());
                 _hosts.Add(host.Name, host);
@@ -55,38 +56,17 @@ internal sealed class FoundSender(Peer source)
             Release(service.Host);
             service.Host = host;
         }
-        service.Port = port;
+        service.Port = record.Port;
         service.HostTime = now;
     }
 
-    /// <summary>Adds an address of a machine. All of a kind come together in one message.</summary>
-    /// <param name="name">The machine.</param>
-    /// <param name="address">The address.</param>
-    /// <param name="isIndexKnown">Whether the number of our card is known.</param>
-    /// <param name="now">The time.</param>
-    internal void AddAddress(DnsNameRef name, Peer address, bool isIndexKnown, long now)
+    /// <summary>
+    /// Gets a random order in which each machine is the first one as often as its weight says (RFC 2782). It is always the same for one service, so that a list does not change without a reason.
+    /// </summary>
+    private static double GetWeightOrder(FoundService service, DnsRecordRef record)
     {
-        if (!_hosts.GetAlternateLookup<DnsNameRef>().TryGetValue(name, out var host)) return;
-        var addresses = address.IsIPv4 ? host.IPv4 : host.IPv6;
-        if (addresses.Stamp != _stamp)
-        {
-            addresses.Stamp = _stamp;
-            addresses.List.Clear();
-            addresses.Questions = 0;
-            addresses.Time = now;
-        }
-        if (IsUsable(address, isIndexKnown) && !addresses.List.Contains(address) && addresses.List.Count < MaxAddresses) addresses.List.Add(address);
-    }
-
-    /// <summary>Gets whether a program can connect to an address. The one of the own machine is only right when it has answered itself.</summary>
-    private bool IsUsable(Peer address, bool isIndexKnown)
-    {
-        if (address.IsLoopback) return Source.IsLoopback;
-        if (address.IsIPv4) return address.Address >> 24 != 0 && address.Address >> 28 != 0xE && address.Address != uint.MaxValue;
-        // An address for one cable is of no use without the number of the card.
-        if (address.IsLinkLocal && !isIndexKnown) return false;
-        // Not the empty one, not a group, and not an IPv4 address in the form of IPv6
-        return address.Address != 0 && address.Address >> 120 != 0xFF && address.Address >> 32 != 0xFFFF;
+        var random = ((uint)HashCode.Combine(service.Name, record.DataName.GetHash(), record.Port) + 0.5) / (1L << 32);
+        return -Math.Log(random) / Math.Max(record.Weight, 0.001); // One with the weight 0 only counts when there is no other.
     }
 
     private void Release(FoundHost? host)
@@ -95,7 +75,7 @@ internal sealed class FoundSender(Peer source)
     }
 }
 
-/// <summary>The addresses of a machine.</summary>
+/// <summary>A machine on which services are.</summary>
 internal sealed class FoundHost(DnsName name)
 {
     internal DnsName Name { get; } = name;
@@ -103,30 +83,71 @@ internal sealed class FoundHost(DnsName name)
     /// <summary>How many services are on it.</summary>
     internal int Services { get; set; }
 
-    internal FoundAddresses IPv4 { get; } = new();
+    /// <summary>Gets whether its name ends with <c>.local</c>.</summary>
+    internal bool IsLocal { get; } = name.IsLocal;
 
-    internal FoundAddresses IPv6 { get; } = new();
+    /// <summary>What the one that has told the service says.</summary>
+    internal FoundAddresses Own { get; } = new();
 
-    internal bool HasAddress => IPv4.List.Count + IPv6.List.Count > 0;
+    /// <summary>What others say. It is only asked for and only counts when <see cref="Own"/> is empty.</summary>
+    internal FoundAddresses? Others { get; set; }
 
-    internal IEnumerable<Peer> Addresses => IPv4.List.Concat(IPv6.List);
+    /// <summary>Gets the addresses that count.</summary>
+    internal FoundAddresses Addresses => Own.HasAny ? Own : Others ?? Own;
+}
+
+/// <summary>The addresses of a machine.</summary>
+internal sealed class FoundAddresses
+{
+    internal FoundAddressList IPv4 { get; } = new();
+
+    internal FoundAddressList IPv6 { get; } = new();
+
+    internal bool HasAny => IPv4.Items.Count + IPv6.Items.Count > 0;
+
+    internal IEnumerable<Peer> All => IPv4.Items.Concat(IPv6.Items);
+
+    /// <summary>When they were asked for the last time.</summary>
+    internal long LastQuestion { get; private set; } = -TimeSpan.TicksPerSecond;
+
+    internal void OnAsked(long now)
+    {
+        if (now - LastQuestion < TimeSpan.TicksPerSecond) return; // Another service of the machine has asked for them.
+        LastQuestion = now;
+        IPv4.Questions++;
+        IPv6.Questions++;
+    }
 }
 
 /// <summary>The addresses of a machine with IPv4, or those with IPv6.</summary>
-internal sealed class FoundAddresses
+internal sealed class FoundAddressList
 {
-    internal List<Peer> List { get; } = [];
+    /// <summary>How many addresses of each kind a machine can have.</summary>
+    internal const int MaxCount = 32;
+
+    internal List<Peer> Items { get; } = [];
 
     /// <summary>The message with which they came.</summary>
-    internal long Stamp { get; set; }
+    internal long Stamp { get; private set; }
+
+    /// <summary>The address of the one that has sent them.</summary>
+    internal UInt128 Source { get; private set; }
 
     /// <summary>When they came the last time.</summary>
-    internal long Time { get; set; }
+    internal long Time { get; private set; }
 
     /// <summary>How often they were asked for since then, at most once in a second.</summary>
     internal int Questions { get; set; }
 
-    internal long LastQuestion { get; set; }
+    /// <summary>Begins with those of another message.</summary>
+    internal void Begin(long stamp, UInt128 source, long now)
+    {
+        Items.Clear();
+        Stamp = stamp;
+        Source = source;
+        Time = now;
+        Questions = 0;
+    }
 }
 
 /// <summary>
@@ -192,19 +213,22 @@ internal sealed class FoundService(DnsName name, string label)
 
     internal int Port { get; set; }
 
-    internal int Priority { get; set; }
-
+    /// <summary>The message with which <see cref="Host"/> and <see cref="Port"/> came.</summary>
     internal long HostStamp { get; set; }
+
+    /// <summary>Of several machines in this message, the one with the lowest value counts.</summary>
+    internal (int Priority, double WeightOrder) HostOrder { get; set; }
 
     /// <summary>When <see cref="Host"/> and <see cref="Port"/> came the last time.</summary>
     internal long HostTime { get; set; }
 
-    /// <summary>The text, or <see langword="null"/> when it did not come yet.</summary>
+    /// <summary>The text, or <see langword="null"/> when nobody tells it.</summary>
     internal FoundText? Text { get; set; }
 
-    internal long TextTime { get; set; }
+    /// <summary>Gets when the text came the last time.</summary>
+    internal long TextTime { get; private set; }
 
-    /// <summary>Gets how often the text was asked for.</summary>
+    /// <summary>Gets how often the text was asked for since then.</summary>
     internal int TextQuestions { get; private set; }
 
     /// <summary>Gets from when on the service is shown without its text: a little after the second question. The later ones do not change it, or the service would disappear for a moment.</summary>
@@ -223,7 +247,14 @@ internal sealed class FoundService(DnsName name, string label)
     internal int Misses { get; set; }
 
     /// <summary>Gets whether a program can connect to it.</summary>
-    internal bool HasAddress => Host is { HasAddress: true };
+    internal bool HasAddress => Host is { Addresses.HasAny: true };
+
+    /// <summary>The text has come.</summary>
+    internal void OnTextReceived(long now)
+    {
+        TextTime = now;
+        TextQuestions = 0;
+    }
 
     /// <summary>The text is asked for.</summary>
     /// <param name="end">How long the answer can take.</param>

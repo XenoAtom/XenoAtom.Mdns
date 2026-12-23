@@ -15,6 +15,7 @@
   | :--- | :--- |
   | Services of one machine | 256 |
   | Addresses of one host, IPv4 and IPv6 each | 32 |
+  | Hosts on one card whose addresses other machines tell | 1,024 at the same time |
   | Text of one service | 4,096 bytes. What follows is left out. |
   | Services together | 4,096. When all places are taken, the machine with the most services loses one. |
 

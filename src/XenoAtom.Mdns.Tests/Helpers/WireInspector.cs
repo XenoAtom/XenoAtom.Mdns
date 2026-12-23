@@ -59,6 +59,7 @@ internal sealed class WireInspector
 
         Verify(message.Flags == 0, "RFC 6762, section 18: all flags of a question are 0");
         Verify(wire.Target is null, "Questions go to the group");
+        foreach (var question in message.Questions) Verify(question.Name.ToName().IsLocal, "RFC 6762, section 3: only names in .local are asked for");
         foreach (var record in message.Records) Verify(!record.FlushesCache, "RFC 6762, section 10.2: no cache-flush bit in a question");
         if (!socket.IsResponder)
         {

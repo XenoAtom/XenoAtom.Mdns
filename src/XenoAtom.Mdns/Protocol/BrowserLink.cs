@@ -37,16 +37,26 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     /// <summary>How long an answer to a question is accepted. A responder can take half a second.</summary>
     private const long AnswerTime = 5 * Second;
 
-    /// <summary>How often addresses of one kind are asked for before they are left out, when the machine still tells the other kind.</summary>
-    private const int MaxAddressQuestions = 3;
+    /// <summary>How often a part is asked for that nobody tells any more, before it is left out. This takes two rounds, so that lost answers do not change the list.</summary>
+    private const int MaxLostQuestions = 2 * MaxPartQuestions;
+
+    /// <summary>The same for addresses of one kind, when those of the other kind are still told.</summary>
+    private const int MaxLostKindQuestions = 3;
+
+    /// <summary>For how many machines the addresses of others count at the same time. A stranger must not fill the memory.</summary>
+    private const int MaxOthers = 1024;
 
     private readonly Dictionary<UInt128, FoundSender> _senders = [];
+
+    /// <summary>The machines whose addresses were asked for, because the one that has told the service has not told them. Everybody can answer.</summary>
+    private readonly Dictionary<DnsName, FoundAddresses> _others = new(DnsNameComparer.Instance);
     private readonly (ushort Id, long Time)[] _questions = new (ushort, long)[64];
     private int _nextQuestion;
     private long _lastRound = long.MinValue;
     private long _nextRound = RecordSet.Never;
     private int _roundCount;
     private long _pauseEnd;
+    private long _stamp;
 
     internal Dictionary<UInt128, FoundSender>.ValueCollection Senders => _senders.Values;
 
@@ -96,6 +106,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     private void Lose()
     {
         _nextRound = RecordSet.Never;
+        _others.Clear();
         if (_senders.Count == 0) return;
         core.ReturnPlaces(_senders.Values.Sum(static sender => sender.Services.Count));
         _senders.Clear();
@@ -107,6 +118,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         AskAll(now);
         _lastRound = now;
         _nextRound = now + core.GetRoundDelay(_roundCount++);
+        if (core.IsWatching) _others.Clear(); // Those that are still wanted come back with the next question.
         foreach (var sender in _senders.Values)
         {
             foreach (var service in sender.Services)
@@ -197,11 +209,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     private void AskForParts(FoundService service, List<(DnsName Name, DnsType Type)> questions, long now)
     {
         service.NextCheck = RecordSet.Never;
-        if (service.Host is { } known)
-        {
-            RemoveLost(known.IPv4, known.IPv6, now);
-            RemoveLost(known.IPv6, known.IPv4, now);
-        }
+        RemoveLost(service, now);
         if (service.Questions == MaxPartQuestions || !NeedsParts(service)) return;
         if (NeedsHost(service)) questions.Add((service.Name, DnsType.Srv));
         if (NeedsText(service))
@@ -211,36 +219,56 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         }
         if (NeedsAddresses(service))
         {
-            questions.Add((service.Host!.Name, DnsType.A));
-            questions.Add((service.Host.Name, DnsType.Aaaa));
-            foreach (var addresses in (ReadOnlySpan<FoundAddresses>)[service.Host.IPv4, service.Host.IPv6])
-            {
-                if (now - addresses.LastQuestion < Second) continue; // Another service of the machine has asked for them.
-                addresses.Questions++;
-                addresses.LastQuestion = now;
-            }
+            var host = service.Host!;
+            questions.Add((host.Name, DnsType.A));
+            questions.Add((host.Name, DnsType.Aaaa));
+            if (!host.Own.HasAny) host.Others = GetOthers(host);
+            host.Addresses.OnAsked(now);
         }
         service.NextCheck = now + (Second << service.Questions++);
     }
 
-    /// <summary>Leaves out the addresses of a kind that a machine does not have any more. Nobody says so to a simple client.</summary>
-    private void RemoveLost(FoundAddresses addresses, FoundAddresses other, long now)
+    private FoundAddresses GetOthers(FoundHost host)
     {
-        if (!IsOld(addresses) || addresses.Questions < MaxAddressQuestions || now - addresses.LastQuestion < Second || other.List.Count == 0 || IsOld(other)) return;
-        addresses.List.Clear();
-        core.OnChanged();
+        if (_others.TryGetValue(host.Name, out var addresses)) return addresses;
+        if (_others.Count == MaxOthers) _others.Clear();
+        addresses = host.Others ?? new FoundAddresses();
+        _others.Add(host.Name, addresses);
+        return addresses;
+    }
+
+    /// <summary>Leaves out what nobody tells any more. A simple client does not hear it when a machine loses an address.</summary>
+    private void RemoveLost(FoundService service, long now)
+    {
+        if (service.Text is not null && IsOld(service.TextTime) && service.TextQuestions >= MaxLostQuestions)
+        {
+            service.Text = null;
+            core.OnChanged();
+        }
+        if (service.Host?.Addresses is not { } addresses || now - addresses.LastQuestion < Second) return;
+        RemoveLost(addresses.IPv4, addresses.IPv6);
+        RemoveLost(addresses.IPv6, addresses.IPv4);
+
+        void RemoveLost(FoundAddressList list, FoundAddressList other)
+        {
+            if (!IsOld(list) || list.Questions < (other.Items.Count > 0 && !IsOld(other) ? MaxLostKindQuestions : MaxLostQuestions)) return;
+            list.Items.Clear();
+            core.OnChanged();
+        }
     }
 
     // Who watches also has to see changes, so each part has to come once in each round. Most machines send all of them with the first answer.
     private bool IsOld(long time) => core.IsWatching && time < _lastRound;
 
-    private bool IsOld(FoundAddresses addresses) => addresses.List.Count > 0 && IsOld(addresses.Time);
+    private bool IsOld(FoundAddressList list) => list.Items.Count > 0 && IsOld(list.Time);
 
     private bool NeedsHost(FoundService service) => service.Host is null || IsOld(service.HostTime);
 
-    private bool NeedsText(FoundService service) => service.Text is null ? service.TextQuestions < MaxPartQuestions : IsOld(service.TextTime);
+    // Some services have no text, so it is only asked for once in each round when it did not come in the first one.
+    private bool NeedsText(FoundService service) => service.Text is null ? service.TextQuestions < MaxPartQuestions || service.Questions == 0 : IsOld(service.TextTime);
 
-    private bool NeedsAddresses(FoundService service) => service.Host is { } host && (!host.HasAddress || IsOld(host.IPv4) || IsOld(host.IPv6));
+    // Names outside of .local belong to the servers of the internet (RFC 6762, section 3).
+    private bool NeedsAddresses(FoundService service) => service.Host is { IsLocal: true, Addresses: var addresses } && (!addresses.HasAny || IsOld(addresses.IPv4) || IsOld(addresses.IPv6));
 
     private bool NeedsParts(FoundService service) => NeedsHost(service) || NeedsText(service) || NeedsAddresses(service);
 
@@ -264,20 +292,25 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
                 if (!OnService(sender, record.Type == DnsType.Ptr ? record.DataName : record.Name, record.Ttl, now)) break;
             }
         }
-        if (sender.Services.Count == 0) return true;
 
         // The records can come in any order. An address is only of interest when the machine is known.
-        sender.BeginMessage();
+        _stamp++;
         foreach (var record in message.Records)
         {
             if (record.Class != DnsClass.Internet || record.Type is not (DnsType.Srv or DnsType.Txt) || !sender.TryFind(record.Name, out var service)) continue;
             if (record.Type == DnsType.Srv) OnHost(sender, service, record, now);
             else OnText(service, record, now);
         }
-        var isIndexKnown = Index != 0;
         foreach (var record in message.Records)
         {
-            if (record.Class == DnsClass.Internet && record.Type is DnsType.A or DnsType.Aaaa && record.Ttl > 0) sender.AddAddress(record.Name, Peer.Create(record.Data, 0), isIndexKnown, now);
+            if (record.Class != DnsClass.Internet || record.Type is not (DnsType.A or DnsType.Aaaa) || record.Ttl == 0) continue;
+            var address = Peer.Create(record.Data, 0);
+            if (sender.TryFindHost(record.Name, out var host))
+            {
+                OnAddress(host.Own, address, source, now);
+                if (host.Own.HasAny) host.Others = null;
+            }
+            if (_others.GetAlternateLookup<DnsNameRef>().TryGetValue(record.Name, out var others)) OnAddress(others, address, source, now);
         }
         foreach (var service in sender.Services)
         {
@@ -331,7 +364,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         // The port 0 says that there is no such service.
         if (record.Port == 0 || !IsValidHost(record.DataName)) return;
         if (service.Host is null) service.Questions = 0; // Now its addresses can be asked for, without waiting for the next time.
-        sender.SetHost(service, record.DataName, record.Port, record.Priority, now);
+        sender.SetHost(service, record, _stamp, now);
         if (!core.Question.IsSubtype) See(service, now); // It is there, but it can have left the subtype.
     }
 
@@ -345,11 +378,34 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         return true;
     }
 
+    private void OnAddress(FoundAddresses addresses, Peer address, Peer source, long now)
+    {
+        var list = address.IsIPv4 ? addresses.IPv4 : addresses.IPv6;
+        if (list.Stamp != _stamp)
+        {
+            // When several machines tell the address of another one, the first one counts as long as it answers. So the list does not change without a reason.
+            if (list.Items.Count > 0 && list.Source != source.Address && !(IsOld(list) && list.Questions >= MaxLostKindQuestions)) return;
+            list.Begin(_stamp, source.Address, now); // All of a kind come together in one message.
+        }
+        if (list.Items.Count < FoundAddressList.MaxCount && IsUsable(address, source) && !list.Items.Contains(address)) list.Items.Add(address);
+    }
+
+    /// <summary>Gets whether a program can connect to an address. The one of the own machine is only right when it has answered itself.</summary>
+    private bool IsUsable(Peer address, Peer source)
+    {
+        if (address.IsLoopback) return source.IsLoopback;
+        if (address.IsIPv4) return address.Address >> 24 != 0 && address.Address >> 28 != 0xE && address.Address != uint.MaxValue;
+        // An address for one cable is of no use without the number of the card.
+        if (address.IsLinkLocal && Index == 0) return false;
+        // Not the empty one, not a group, and not an IPv4 address in the form of IPv6
+        return address.Address != 0 && address.Address >> 120 != 0xFF && address.Address >> 32 != 0xFFFF;
+    }
+
     private static void OnText(FoundService service, DnsRecordRef record, long now)
     {
         if (record.Ttl == 0) return;
         if (service.Text?.IsSame(record.Data) != true) service.Text = new FoundText(record.Data);
-        service.TextTime = now;
+        service.OnTextReceived(now);
     }
 
     private void Remove(FoundSender sender, FoundService service)

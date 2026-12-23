@@ -237,6 +237,97 @@ public class WatchTests
     }
 
     [TestMethod]
+    [DataRow(1, 10)]
+    [DataRow(10, 31)]
+    [DataRow(60, 136)]
+    public void What_nobody_tells_any_more_is_left_out(int interval, int seconds)
+    {
+        // The machine goes on to tell its service, but not the text, and then not the address.
+        var hasText = true;
+        var hasAddress = true;
+        Respond(question => question.Type switch
+        {
+            DnsType.Ptr => [Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", "x", 80)],
+            DnsType.Txt when hasText => [Txt($"a.{Type}", "n=1")],
+            DnsType.A when hasAddress => [A("x", "192.0.2.9")],
+            _ => [],
+        });
+        using var watch = Watch(interval);
+        Assert.AreEqual("a n=1", Follow(watch, 200).Single().List);
+        hasText = false;
+        Expect("a", seconds);
+        hasText = true;
+        Expect("a n=1", interval + 1);
+        hasAddress = false;
+        Expect("", seconds);
+        hasAddress = true;
+        Expect("a n=1", interval + 1);
+
+        void Expect(string expected, double seconds)
+        {
+            var lists = Follow(watch, 200);
+            Assert.AreEqual(expected, string.Join(" | ", lists.Select(static entry => entry.List)));
+            Assert.IsLessThanOrEqualTo(seconds, lists[0].Time);
+        }
+    }
+
+    [TestMethod]
+    public void Text_that_comes_late_is_seen()
+    {
+        // The first ten answers are lost.
+        var questions = 0;
+        Respond(question => question.Type switch
+        {
+            DnsType.Ptr => [Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", "x", 80), A("x", "192.0.2.9")],
+            DnsType.Txt when ++questions > 10 => [Txt($"a.{Type}", "n=1")],
+            _ => [],
+        });
+        using var watch = Watch();
+        Assert.AreEqual(" | a | a n=1", string.Join(" | ", Follow(watch, 120).Select(static entry => entry.List)));
+    }
+
+    [TestMethod]
+    public void Address_that_another_machine_tells_is_followed()
+    {
+        // Two others tell the address of the machine with the service, and each time another one is faster.
+        string? first = "192.0.2.9";
+        string? second = "192.0.2.10";
+        var count = 0;
+        Respond(static question => question.Type == DnsType.Ptr ? [Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", "x", 80), Txt($"a.{Type}")] : []);
+        _network.Sent += message =>
+        {
+            if (message.Socket is null || !DnsMessage.TryRead(message.Bytes, out var question) || !Format(message.Bytes).Contains("? x.local A ", StringComparison.Ordinal)) return;
+            foreach (var (source, address) in ++count % 2 == 0 ? [("192.0.2.1", first), ("192.0.2.2", second)] : (ReadOnlySpan<(string, string?)>)[("192.0.2.2", second), ("192.0.2.1", first)])
+            {
+                if (address is not null) _network.Send(source, 5353, Answer(question.Id, [("x", DnsType.A)], A("x", address)), "192.0.2.50", message.Source.Port);
+            }
+        };
+        using var watch = Watch();
+        var expected = Follow(watch, 200, Show).Single().List;
+        Assert.IsGreaterThan(20, count);
+
+        // The one that counts has another address, then it ends, then both end, and then it comes back.
+        ref var counting = ref expected == "a 192.0.2.9" ? ref first : ref second;
+        counting = "192.0.2.77";
+        Expect("a 192.0.2.77", 11);
+        counting = null;
+        Expect($"a {first ?? second}", 15);
+        first = second = null;
+        Expect("", 28);
+        counting = "192.0.2.78";
+        Expect("a 192.0.2.78", 11);
+
+        void Expect(string expected, double seconds)
+        {
+            var (time, list) = Follow(watch, 100, Show).Single();
+            Assert.AreEqual(expected, list);
+            Assert.IsLessThanOrEqualTo(seconds, time);
+        }
+
+        static string Show(MdnsInstance instance) => $"{instance.Name} {string.Join(' ', instance.Addresses)}";
+    }
+
+    [TestMethod]
     public void Addresses_stay_when_two_of_three_answers_are_lost()
     {
         // Two services of one machine, which tells its IPv4 address in its first answer, and then only when it is asked for the third time. The one for IPv6 always comes.
@@ -272,6 +363,7 @@ public class WatchTests
         _network.Advance(1);
         Assert.IsTrue(watch.Lists.TryRead(out _));
         var count = 0;
+        var timers = _network.Time.FiredTimers;
         for (var i = 0; i < 75; i++)
         {
             if (i % 5 == 0) TellAll(81 + i); // They are only remembered when they answer again.
@@ -282,6 +374,7 @@ public class WatchTests
             count++;
         }
         Assert.IsInRange(3, 5, count, "In 15 seconds");
+        Assert.IsLessThan(1000, _network.Time.FiredTimers - timers, "It must not look all the time whether it can come");
         _network.Advance(5);
         Assert.IsTrue(watch.Lists.TryRead(out var last));
         Assert.AreEqual(155, last.Max(static instance => instance.Port), "The last change is there too");

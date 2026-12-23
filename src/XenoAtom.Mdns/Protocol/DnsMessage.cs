@@ -202,6 +202,9 @@ internal readonly ref struct DnsRecordRef
     /// <summary>Gets the priority of a <see cref="DnsType.Srv"/> record. The lowest one comes first.</summary>
     internal int Priority => BinaryPrimitives.ReadUInt16BigEndian(Data);
 
+    /// <summary>Gets the weight of an SRV record.</summary>
+    internal int Weight => BinaryPrimitives.ReadUInt16BigEndian(Data[2..]);
+
     /// <summary>Gets the data to compare it with records of this machine.</summary>
     /// <param name="buffer">Where it is written when it has a name, with <see cref="DnsRecordData.MaxLength"/> bytes.</param>
     internal DnsRecordData GetData(Span<byte> buffer)
