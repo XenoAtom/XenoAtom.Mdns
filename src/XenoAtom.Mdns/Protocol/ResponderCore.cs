@@ -51,6 +51,7 @@ internal sealed class ResponderCore
     private bool _isRaising;
     private bool _mustRaise;
     private string? _internalError;
+    private string? _cardsProblem;
     private volatile string? _problem;
 
     /// <param name="hostName">The name of the machine that the program wants.</param>
@@ -304,7 +305,7 @@ internal sealed class ResponderCore
             if (_machine.IsAnnounced && _services.TrueForAll(static claim => claim.IsAnnounced)) _isSlow = false;
         }
 
-        var problem = _internalError;
+        var problem = _internalError ?? _cardsProblem;
         foreach (var link in _links) problem ??= link.Problem;
         problem ??= GetNameProblem(_machine);
         foreach (var claim in _services) problem ??= GetNameProblem(claim);
@@ -371,7 +372,8 @@ internal sealed class ResponderCore
 
     private void UpdateCards(long now)
     {
-        var cards = _network.Cards;
+        _isStatusChanged = true;
+        if (!_network.TryGetCards(out var cards, out _cardsProblem)) return; // Those that are known stay.
         foreach (var link in _links)
         {
             if (link.IsClosing) continue;
@@ -400,7 +402,6 @@ internal sealed class ResponderCore
                 foreach (var claim in _services) link.Add(claim, now);
             }
         }
-        _isStatusChanged = true;
     }
 
     /// <summary>Gets whether a record has an address of this machine, of any card.</summary>

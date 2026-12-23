@@ -2,52 +2,59 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.ComponentModel;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
 namespace XenoAtom.Mdns.Sockets;
 
-/// <summary>The cards of the system, and what happens when they change.</summary>
-internal sealed class SystemCards(Action changed)
+/// <summary>Knows the cards of a system. The tests have their own one.</summary>
+internal interface ISystemCards
 {
-    /// <summary>Asks the system for all cards that can be used.</summary>
-    internal static MdnsNetworkCard[] Get()
+    /// <summary>Asks the system for all cards that can be used. It can throw what <see cref="SystemCards.IsRefusal"/> knows.</summary>
+    MdnsNetworkCard[] Get();
+
+    /// <summary>Begins to tell when the cards may have changed. It can throw what <see cref="SystemCards.IsRefusal"/> knows.</summary>
+    void Start(Action changed);
+
+    void Stop();
+}
+
+/// <summary>The cards of the real system.</summary>
+internal sealed class SystemCards : ISystemCards
+{
+    private Action? _changed;
+
+    public MdnsNetworkCard[] Get()
     {
         List<MdnsNetworkCard> cards = [];
-        foreach (var system in GetInterfaces())
+        foreach (var system in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (TryCreate(system) is { } card && cards.TrueForAll(other => other.Name != card.Name)) cards.Add(card);
         }
         return [.. cards];
     }
 
-    internal void Start()
+    public void Start(Action changed)
     {
+        _changed = changed;
         NetworkChange.NetworkAddressChanged += OnAddressChanged;
         NetworkChange.NetworkAvailabilityChanged += OnAvailabilityChanged;
     }
 
-    internal void Stop()
+    public void Stop()
     {
         NetworkChange.NetworkAddressChanged -= OnAddressChanged;
         NetworkChange.NetworkAvailabilityChanged -= OnAvailabilityChanged;
     }
 
-    private void OnAddressChanged(object? sender, EventArgs e) => changed();
+    /// <summary>Gets whether the system did not want or was not able to say something about its cards, for example in a sandbox.</summary>
+    internal static bool IsRefusal(Exception exception) => exception is Win32Exception or IOException or UnauthorizedAccessException or PlatformNotSupportedException;
 
-    private void OnAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e) => changed();
+    private void OnAddressChanged(object? sender, EventArgs e) => _changed!();
 
-    private static NetworkInterface[] GetInterfaces()
-    {
-        try
-        {
-            return NetworkInterface.GetAllNetworkInterfaces();
-        }
-        catch (NetworkInformationException)
-        {
-            return []; // The system refuses it, for example in a sandbox. The program can name its cards then.
-        }
-    }
+    // Linux tells in this way that only an IPv6 address has changed.
+    private void OnAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e) => _changed!();
 
     private static MdnsNetworkCard? TryCreate(NetworkInterface system)
     {
@@ -68,7 +75,7 @@ internal sealed class SystemCards(Action changed)
             }
             return addresses.Count == 0 ? null : new MdnsNetworkCard(system.Name, addresses) { Index = GetIndex(properties) };
         }
-        catch (Exception exception) when (exception is NetworkInformationException or PlatformNotSupportedException)
+        catch (Exception exception) when (IsRefusal(exception))
         {
             return null; // The card has gone meanwhile.
         }

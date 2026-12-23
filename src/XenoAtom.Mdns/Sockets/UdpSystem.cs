@@ -26,8 +26,26 @@ internal sealed class UdpSystem : IMdnsSystem
     internal static long GetIndex(MdnsNetworkCard card)
     {
         if (card.Index != 0) return card.Index;
-        if (OperatingSystem.IsWindows()) return Array.Find(NetworkInterface.GetAllNetworkInterfaces(), system => system.Name == card.Name) is { } found ? SystemCards.GetIndex(found.GetIPProperties()) : 0;
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                return Array.Find(NetworkInterface.GetAllNetworkInterfaces(), system => system.Name == card.Name) is { } found ? SystemCards.GetIndex(found.GetIPProperties()) : 0;
+            }
+            catch (Exception exception) when (SystemCards.IsRefusal(exception))
+            {
+                return 0; // The card has gone meanwhile.
+            }
+        }
         // This asks the system for the number of a name, which needs no list of the cards and no rights.
         return !card.Name.Contains('/') && IPAddress.TryParse($"fe80::1%{card.Name}", out var address) ? address.ScopeId : 0;
+    }
+
+    /// <summary>A clock that stands still while the computer sleeps, as the timers do. On Windows, the one of <see cref="TimeProvider.System"/> goes on.</summary>
+    private sealed class AwakeTime : TimeProvider
+    {
+        public override long TimestampFrequency => 1000;
+
+        public override long GetTimestamp() => Environment.TickCount64;
     }
 }

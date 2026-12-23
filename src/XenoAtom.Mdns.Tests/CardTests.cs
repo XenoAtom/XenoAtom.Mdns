@@ -2,8 +2,10 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using XenoAtom.Mdns.Protocol;
+using XenoAtom.Mdns.Sockets;
 using static XenoAtom.Mdns.Tests.MessageText;
 
 namespace XenoAtom.Mdns.Tests;
@@ -37,6 +39,73 @@ public class CardTests
         _network.Advance(1);
         Assert.IsTrue(announcement.IsAnnounced);
         Assert.AreEqual(1, machine.OpenSockets);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task System_that_does_not_tell_its_cards_is_asked_again(bool isWatchRefused)
+    {
+        // A sandbox can refuse the list of the cards, and the events when they change.
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        var cards = new SandboxCards(machine) { IsWatchRefused = isWatchRefused };
+        var network = new MdnsNetwork(machine, cards);
+        Assert.IsEmpty(network.Cards);
+        Assert.AreEqual(0, _network.Time.ActiveTimers, "Nobody waits for them");
+
+        var responder = new MdnsResponder(new MdnsResponderOptions { HostName = "melody", Network = network });
+        var announcement = responder.Add(new MdnsService("lab-pc", "_melody._tcp", 7700));
+        responder.Start();
+        Assert.StartsWith("The system does not say which network cards there are (", responder.Problem);
+        var browser = new MdnsBrowser(new MdnsBrowserOptions { Network = network });
+        var exception = await Assert.ThrowsExactlyAsync<SocketException>(() => _network.Time.FinishAsync(browser.FindAsync("_melody._tcp", TimeSpan.FromSeconds(1)), 1));
+        Assert.AreEqual(responder.Problem, exception.Message);
+        cards.Calls = 0;
+        _network.Advance(3600);
+        Assert.IsInRange(59, 61, cards.Calls);
+
+        cards.IsRefused = false;
+        _network.Advance(70);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.IsNull(responder.Problem);
+
+        // For a moment, the system has no answer. This is no reason to leave.
+        cards.IsRefused = true;
+        cards.Changed?.Invoke();
+        _network.Advance(70);
+        Assert.IsNotNull(responder.Problem);
+        Assert.IsTrue(announcement.IsAnnounced);
+
+        var closing = responder.DisposeAsync().AsTask();
+        _network.Advance(1);
+        await closing.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.IsNull(cards.Changed);
+        Assert.AreEqual(0, _network.Time.ActiveTimers);
+    }
+
+    private sealed class SandboxCards(TestMachine machine) : ISystemCards
+    {
+        internal bool IsRefused { get; set; } = true;
+
+        internal bool IsWatchRefused { get; init; }
+
+        internal int Calls { get; set; }
+
+        internal Action? Changed { get; private set; }
+
+        public MdnsNetworkCard[] Get()
+        {
+            Calls++;
+            return IsRefused ? throw new NetworkInformationException(1) : [.. machine.Network.Cards];
+        }
+
+        public void Start(Action changed)
+        {
+            Assert.IsNull(Changed);
+            Changed = IsWatchRefused && IsRefused ? throw new NetworkInformationException(1) : changed;
+        }
+
+        public void Stop() => Changed = Changed is null ? throw new InvalidOperationException() : null;
     }
 
     [TestMethod]

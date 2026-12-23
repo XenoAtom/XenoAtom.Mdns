@@ -2,6 +2,7 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.Diagnostics.CodeAnalysis;
 using XenoAtom.Mdns.Sockets;
 
 namespace XenoAtom.Mdns;
@@ -15,10 +16,14 @@ namespace XenoAtom.Mdns;
 /// </remarks>
 public sealed class MdnsNetwork
 {
+    private static readonly TimeSpan s_retryDelay = TimeSpan.FromMinutes(1);
+
     private readonly Lock _gate = new();
-    private readonly SystemCards? _system;
+    private readonly ISystemCards? _system;
     private MdnsNetworkCard[] _cards = [];
     private Action? _changed;
+    private bool _isSystemWatched;
+    private ITimer? _retry;
 
     /// <summary>Creates a network with the cards that the program names.</summary>
     /// <param name="cards">The cards. There can be none until <see cref="Update"/>.</param>
@@ -33,19 +38,23 @@ public sealed class MdnsNetwork
         _cards = Check(cards);
     }
 
-    private MdnsNetwork()
+    /// <summary>Creates a network that follows a system.</summary>
+    internal MdnsNetwork(IMdnsSystem system, ISystemCards cards)
     {
-        System = UdpSystem.Instance;
-        _system = new SystemCards(OnChanged);
+        System = system;
+        _system = cards;
     }
 
     /// <summary>
     /// Gets the network with the cards of the system: all that are switched on and can send to a group of machines, without the loopback and without tunnels. It follows by itself when cards come and go and when their addresses change.
     /// </summary>
-    public static MdnsNetwork Default { get; } = new();
+    /// <remarks>
+    /// In a sandbox, the system can refuse to say which cards there are. <see cref="MdnsResponder.Problem"/> then says so, a search has an exception, and the program has to create its own network and name the cards.
+    /// </remarks>
+    public static MdnsNetwork Default { get; } = new(UdpSystem.Instance, new SystemCards());
 
-    /// <summary>Gets the cards now. With <see cref="Default"/>, the system is asked each time.</summary>
-    public IReadOnlyList<MdnsNetworkCard> Cards => _system is null ? Volatile.Read(ref _cards) : SystemCards.Get();
+    /// <summary>Gets the cards now. With <see cref="Default"/>, the system is asked each time, and there are none when it refuses to answer.</summary>
+    public IReadOnlyList<MdnsNetworkCard> Cards => TryGetCards(out var cards, out _) ? cards : [];
 
     /// <summary>Gets what opens the sockets.</summary>
     internal IMdnsSystem System { get; }
@@ -60,7 +69,7 @@ public sealed class MdnsNetwork
         {
             lock (_gate)
             {
-                if (_changed is null) _system?.Start();
+                if (_changed is null) WatchSystem();
                 _changed += value;
             }
         }
@@ -69,8 +78,34 @@ public sealed class MdnsNetwork
             lock (_gate)
             {
                 _changed -= value;
-                if (_changed is null) _system?.Stop();
+                if (_changed is not null) return;
+                if (_isSystemWatched) _system!.Stop();
+                _isSystemWatched = false;
+                _retry?.Dispose();
+                _retry = null;
             }
+        }
+    }
+
+    /// <summary>Gets the cards now, or why the system does not say which ones there are. Somebody who listens to <see cref="Changed"/> is told when to try it again.</summary>
+    internal bool TryGetCards(out IReadOnlyList<MdnsNetworkCard> cards, [NotNullWhen(false)] out string? problem)
+    {
+        problem = null;
+        cards = Volatile.Read(ref _cards);
+        if (_system is null) return true;
+        try
+        {
+            cards = _system.Get();
+            return true;
+        }
+        catch (Exception exception) when (SystemCards.IsRefusal(exception))
+        {
+            problem = $"The system does not say which network cards there are ({exception.Message}). Name them with {nameof(MdnsNetwork)}.";
+            lock (_gate)
+            {
+                if (_changed is not null) RetryLater();
+            }
+            return false;
         }
     }
 
@@ -87,6 +122,36 @@ public sealed class MdnsNetwork
     }
 
     private void OnChanged() => Volatile.Read(ref _changed)?.Invoke();
+
+    private void WatchSystem()
+    {
+        if (_system is null || _isSystemWatched) return;
+        try
+        {
+            _system.Start(OnChanged);
+            _isSystemWatched = true;
+        }
+        catch (Exception exception) when (SystemCards.IsRefusal(exception))
+        {
+            RetryLater(); // Without the events, the cards are looked at again and again.
+        }
+    }
+
+    private void RetryLater()
+    {
+        _retry ??= System.Time.CreateTimer(static state => ((MdnsNetwork)state!).OnRetry(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _retry.Change(s_retryDelay, Timeout.InfiniteTimeSpan);
+    }
+
+    private void OnRetry()
+    {
+        lock (_gate)
+        {
+            if (_changed is null) return;
+            WatchSystem();
+        }
+        OnChanged();
+    }
 
     private static MdnsNetworkCard[] Check(IEnumerable<MdnsNetworkCard> cards)
     {

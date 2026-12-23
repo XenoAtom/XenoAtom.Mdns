@@ -41,7 +41,7 @@ public sealed class MdnsBrowser
     /// <returns>The services, ordered by their name. Two machines that claim the same name are both in the list.</returns>
     /// <exception cref="ArgumentException">The type is not valid.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The duration is not positive.</exception>
-    /// <exception cref="SocketException">There are network cards, but none of them could be used.</exception>
+    /// <exception cref="SocketException">None of the network cards could be used, or the system does not say which ones there are. It is no error when there is no card.</exception>
     /// <exception cref="OperationCanceledException">The search was cancelled.</exception>
     public async Task<MdnsInstance[]> FindAsync(string type, TimeSpan duration, CancellationToken cancellationToken = default)
     {
@@ -61,7 +61,7 @@ public sealed class MdnsBrowser
     /// </remarks>
     /// <exception cref="ArgumentException">The name or the type is not valid.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The timeout is not positive.</exception>
-    /// <exception cref="SocketException">There are network cards, but none of them could be used.</exception>
+    /// <exception cref="SocketException">None of the network cards could be used, or the system does not say which ones there are. It is no error when there is no card.</exception>
     /// <exception cref="OperationCanceledException">The search was cancelled.</exception>
     public async Task<MdnsInstance?> ResolveAsync(string name, string type, TimeSpan timeout, CancellationToken cancellationToken = default)
     {

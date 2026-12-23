@@ -17,7 +17,10 @@ network.Update([new MdnsNetworkCard("eth0", "192.168.1.51/24"), new MdnsNetworkC
 
 An address has the length of its network, because the library talks only to machines of the same network. Leave out a card without a cable.
 
-**In a sandbox,** the library needs UDP sockets and nothing else: no raw sockets and no rights of an administrator. For IPv6 it needs the number of the card (the interface index), and looks it up with the name. On Linux the system opens a socket for this, which a sandbox can refuse. Then `MdnsResponder.Problem` says so, and the program gives the number with `Index`.
+**In a sandbox,** the library needs UDP sockets and nothing else: no raw sockets and no rights of an administrator.
+
+- The system can refuse to list its cards. On Linux this needs a netlink socket. `MdnsResponder.Problem` then says so, a search has a `SocketException`, and the library tries it again every minute. Name the cards as above.
+- For IPv6 the library needs the number of the card (the interface index), and looks it up with the name. On Linux the system opens a socket for this, which a sandbox can refuse too. `MdnsResponder.Problem` then has the name of the card, and the program gives the number with `Index`.
 
 ## Beside other programs that use mDNS
 

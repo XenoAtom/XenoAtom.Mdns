@@ -42,6 +42,7 @@ internal sealed class BrowserCore : IDisposable
     private bool _areCardsChanged = true;
     private bool _isClosed;
     private bool _wasOpen;
+    private string? _cardsProblem;
     private int _serviceCount;
     private MdnsInstance[]? _published;
 
@@ -220,7 +221,7 @@ internal sealed class BrowserCore : IDisposable
 
     private void UpdateCards()
     {
-        var cards = _network.Cards;
+        if (!_network.TryGetCards(out var cards, out _cardsProblem)) return; // Those that are known stay.
         for (var i = _links.Count - 1; i >= 0; i--)
         {
             var link = _links[i];
@@ -258,6 +259,7 @@ internal sealed class BrowserCore : IDisposable
         var failed = _wasOpen ? null : _links.Find(static link => link.Problem is not null);
         Close();
         if (failed is not null) _result.TrySetException(new SocketException((int)failed.Error, failed.Problem));
+        else if (!_wasOpen && _cardsProblem is not null) _result.TrySetException(new SocketException((int)SocketError.AccessDenied, _cardsProblem));
         else _result.TrySetResult(instances);
     }
 
