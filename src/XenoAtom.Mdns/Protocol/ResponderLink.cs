@@ -286,6 +286,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         claim.Next = RecordSet.Never;
         _namesChanged = true;
         EndGoodbyes(goodbye => goodbye.Name.Equals(claim.Name)); // The program has added the same service again.
+        foreach (var set in claim.All) SetLastMulticast(set, now); // Questions are answered from now on, also when the announcement waits for the name of the machine.
         if (claim.IsMachine)
         {
             AnnounceMachine(claim, now);
@@ -314,7 +315,6 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         foreach (var set in claim.Unique) Announce(set, now);
         foreach (var set in claim.Pointers) Announce(set, now);
         if (claim.TypePointer is { } pointer) Announce(pointer, now);
-        SetLastMulticast(claim.Types!, now);
         claim.IsAnnounced = true;
         core.OnStatusChanged();
     }

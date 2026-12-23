@@ -211,6 +211,54 @@ public class ChangeTests
     }
 
     [TestMethod]
+    [DataRow("Txt", DisplayName = "One of its records")]
+    [DataRow("A", DisplayName = "That it has no other records")]
+    public void Service_that_is_back_at_once_is_not_told_too_early(string type)
+    {
+        // The name of the machine is asked for again when the service gets its name. So nothing is announced yet, but questions are answered. The inspector checks the second between two answers, and a goodbye counts too.
+        for (var seed = 0; seed < 20; seed++)
+        {
+            var network = new TestNetwork(seed);
+            var (responder, announcement) = network.CreateMachine("192.0.2.1/24").Announce("melody");
+            network.Advance(10);
+            network.Send("192.0.2.9", 5353, Ask(Service, Enum.Parse<DnsType>(type)));
+            network.Advance(0.01);
+            _ = announcement.DisposeAsync();
+            announcement = responder.Add(new MdnsService("lab-pc", "_melody._tcp", 7700));
+            for (var i = 0; i < 150; i++)
+            {
+                if (i is 60 or 90) network.Send("192.0.2.66", 5353, Answer(A("melody", "192.0.2.66")));
+                network.Send("192.0.2.9", 5353, Ask(Service, Enum.Parse<DnsType>(type)));
+                network.Advance(0.01);
+            }
+            network.Advance(10);
+            Assert.IsTrue(announcement.IsAnnounced);
+        }
+    }
+
+    [TestMethod]
+    public void What_is_new_does_not_wait_for_what_was_told_before()
+    {
+        var (responder, announcement) = Start();
+        _network.Send("192.0.2.9", 5353, Ask(Service, DnsType.Txt));
+        _network.Advance(0.1);
+        _network.Take();
+        announcement.SetText([new("a", "1")]);
+        _network.Advance(0.01);
+        CollectionAssert.Contains(Records(_network.Take().Single().Bytes), "Answer lab-pc._melody._tcp.local Txt 4500 |a=1", "It has other data");
+
+        // The old service and the new one both have no text, but not the same name.
+        _network.Advance(10);
+        announcement.SetText([]);
+        _network.Advance(10);
+        _ = announcement.DisposeAsync();
+        var other = responder.Add(new MdnsService("other", "_melody._tcp", 7700));
+        _network.Take();
+        for (var i = 0; i < 2000 && !other.IsAnnounced; i++) _network.Advance(0.001);
+        CollectionAssert.Contains(Records(_network.Take()[^1].Bytes), "Answer other._melody._tcp.local Txt 4500 -");
+    }
+
+    [TestMethod]
     public void Service_that_comes_and_goes_follows_the_rules()
     {
         // The inspector checks them. The network is quiet in the end, and nobody waits for ever.

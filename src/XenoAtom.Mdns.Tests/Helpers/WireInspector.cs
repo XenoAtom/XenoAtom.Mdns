@@ -19,7 +19,7 @@ internal sealed class WireInspector
 
     // A card can get another socket when its addresses change, so what was sent belongs to the one who uses the socket. It is forgotten together with that one.
     private readonly ConditionalWeakTable<object, Sender> _senders = [];
-    private readonly Dictionary<string, TimeSpan> _allProbes = [];
+    private readonly Dictionary<string, List<(object? User, TimeSpan Time)>> _allProbes = [];
     private readonly Dictionary<Peer, List<(TimeSpan Time, WireMessage Message)>> _questions = [];
 
     /// <summary>Gets what was wrong.</summary>
@@ -53,7 +53,13 @@ internal sealed class WireInspector
         if (isProbe)
         {
             // On any cable: the card of the one who defends the name can move to another one meanwhile.
-            foreach (var question in message.Questions) _allProbes[GetKey(question.Name)] = wire.Time;
+            foreach (var question in message.Questions)
+            {
+                var name = GetKey(question.Name);
+                if (!_allProbes.TryGetValue(name, out var probes)) _allProbes[name] = probes = [];
+                probes.RemoveAll(probe => probe.User == wire.Socket?.User || wire.Time - probe.Time > s_second);
+                probes.Add((wire.Socket?.User, wire.Time));
+            }
         }
         if (wire.Socket is not { } socket) return;
 
@@ -133,8 +139,8 @@ internal sealed class WireInspector
             }
             if (wire.Target is not null) continue;
 
-            // RFC 6762, section 6: each record once in a second, and after 250 ms to defend it
-            var isDefence = isUnique && _allProbes.TryGetValue(name, out var probe) && wire.Time - probe <= s_second;
+            // RFC 6762, section 6: each record once in a second, and after 250 ms to defend it. Its own questions do not count
+            var isDefence = isUnique && _allProbes.TryGetValue(name, out var probes) && probes.Exists(probe => probe.User != socket.User && wire.Time - probe.Time <= s_second);
             if (sender.Multicasts.TryGetValue(text, out var last)) Verify(wire.Time - last >= (isDefence ? s_probeDelay : s_second), $"RFC 6762, section 6: once in a second, but it was {(wire.Time - last).TotalMilliseconds} ms: {text}");
             sender.Multicasts[text] = wire.Time;
         }
