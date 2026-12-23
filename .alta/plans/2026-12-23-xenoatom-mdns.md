@@ -80,7 +80,7 @@ What is different from the first idea of this API:
 ## Steps
 
 - [x] 1. **The repository:** projects `src/XenoAtom.Mdns` and `src/XenoAtom.Mdns.Tests` for .NET 11, the solution, `AGENTS.md`, `CLAUDE.md`, the license, the readme, the CI and `dotnet-releaser.toml`, as in `XenoAtom.JsonRpc`. With the public API, its documentation comments and empty bodies: Melody builds against it from here on.
-- [ ] 2. **`DnsMessage`,** with its tests and the fuzzer.
+- [x] 2. **`DnsMessage`,** with its tests and the fuzzer.
 - [ ] 3. **A network in memory** for the tests: many machines and cards, with loss, doubled packets, wrong order and delay, and with a clock of the test.
 - [ ] 4. **The responder and the browser** on it, rule by rule.
 - [ ] 5. **The real network:** sockets on Windows and Linux, cards that come and go, both IP versions.
