@@ -284,6 +284,23 @@ public class CardTests
     }
 
     [TestMethod]
+    public void New_address_does_not_tell_again_which_kinds_are_missing()
+    {
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+        for (var i = 0; i < 10; i++)
+        {
+            // That there is no IPv6 address goes to the group once in a second. The inspector checks it.
+            _network.Send("192.0.2.9", 5353, Ask("melody", DnsType.Aaaa));
+            _network.Advance(0.05);
+            machine.Plug("eth0", _network.Cable, "192.0.2.1/24", $"192.0.2.{100 + i}/24");
+        }
+        Assert.Contains("Answer melody.local Nsec 120 A", _network.Take().SelectMany(static message => Records(message.Bytes)));
+    }
+
+    [TestMethod]
     public void Last_address_of_a_kind_is_taken_back()
     {
         // The record that says which types there are is not enough: Avahi 0.8 gives the old address to its programs until its lifetime ends.

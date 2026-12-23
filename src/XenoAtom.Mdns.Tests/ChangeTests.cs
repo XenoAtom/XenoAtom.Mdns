@@ -237,6 +237,22 @@ public class ChangeTests
     }
 
     [TestMethod]
+    public void Record_that_all_have_forgotten_goes_to_the_group()
+    {
+        var (responder, announcement) = Start();
+        _ = announcement.DisposeAsync();
+        _network.Advance(3); // Both goodbyes
+        responder.Add(new MdnsService("lab-pc", "_melody._tcp", 7700));
+        _network.Advance(0.6);
+        _network.Send("192.0.2.66", 5353, Answer(A("melody", "192.0.2.66"))); // The machine asks for its name again, so the service is not announced yet.
+        _network.Advance(0.5);
+        _network.Take();
+        _network.Send("192.0.2.9", 5353, Ask(Service, DnsType.Txt, wantsUnicast: true));
+        _network.Advance(0.01);
+        Assert.IsTrue(_network.Take().Any(static message => message.Socket is not null && message.Target is null && Records(message.Bytes)[0] == "Answer lab-pc._melody._tcp.local Txt 4500 -"));
+    }
+
+    [TestMethod]
     public void What_is_new_does_not_wait_for_what_was_told_before()
     {
         var (responder, announcement) = Start();
