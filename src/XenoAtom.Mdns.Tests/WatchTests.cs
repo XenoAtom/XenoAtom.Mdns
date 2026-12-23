@@ -176,7 +176,7 @@ public class WatchTests
     [TestMethod]
     public void Strangers_who_come_and_go_leave_places_for_others()
     {
-        // The limits are 1,024 machines on a card and 4,096 services.
+        // The limit is 4,096 services.
         Pc.Plug("eth0", _network.Cable, "192.0.2.50/16");
         using var watch = Watch();
         var (id, port) = TakeQuestion();
@@ -194,7 +194,7 @@ public class WatchTests
         for (var i = 0; i < 1100; i++) _network.Send($"192.0.{100 + i / 200}.{1 + i % 200}", 5353, Answer(id, [(Type, DnsType.Ptr)], Ptr(Type, names[0]), Srv(names[0], $"host-{i}", 80), Txt(names[0]), A($"host-{i}", "192.0.2.9")), "192.0.2.50", port);
         _network.Advance(0.5);
         Assert.IsTrue(watch.Lists.TryRead(out var list));
-        Assert.HasCount(1024, list);
+        Assert.HasCount(1101, list);
         Assert.AreEqual("lab-pc", list[0].Name);
 
         (ushort, int) TakeQuestion()
@@ -206,6 +206,54 @@ public class WatchTests
                 _network.Advance(0.1);
             }
         }
+    }
+
+    [TestMethod]
+    [DataRow(1, 5, true)]
+    [DataRow(1, 5, false)]
+    [DataRow(10, 7, true)]
+    [DataRow(60, 8, true)]
+    [DataRow(60, 8, false)]
+    public void Addresses_of_a_kind_that_is_gone_are_left_out(int interval, int extra, bool isIPv4Lost)
+    {
+        // Nobody says it to a simple client. A machine that has lost IPv4 would be shown with its old address for ever, and as the first one.
+        var machine = _network.CreateMachine("192.0.2.1/24", "fe80::1/64");
+        machine.Announce("melody");
+        Pc.Plug("eth0", _network.Cable, isIPv4Lost ? "fe80::50/64" : "192.0.2.50/24");
+        using var watch = Watch(interval);
+        Assert.AreEqual("lab-pc 192.0.2.1 fe80::1%1", Last(FollowAddresses()));
+        foreach (var (addresses, rest) in (ReadOnlySpan<(string, string)>)[isIPv4Lost ? ("fe80::1/64", "fe80::1%1") : ("192.0.2.1/24", "192.0.2.1"), ("192.0.2.1/24 fe80::1/64", "192.0.2.1 fe80::1%1")])
+        {
+            machine.Plug("eth0", _network.Cable, addresses.Split(' '));
+            var lists = FollowAddresses();
+            Assert.AreEqual($"lab-pc {rest}", Last(lists));
+            Assert.HasCount(1, lists);
+            Assert.IsLessThanOrEqualTo(interval + extra, lists[0].Time);
+        }
+
+        List<(double Time, string List)> FollowAddresses() => Follow(watch, (2 * interval) + 30, static instance => $"{instance.Name} {string.Join(' ', instance.Addresses)}");
+
+        static string Last(List<(double Time, string List)> lists) => lists[^1].List;
+    }
+
+    [TestMethod]
+    public void Addresses_stay_when_two_of_three_answers_are_lost()
+    {
+        // Two services of one machine, which tells its IPv4 address in its first answer, and then only when it is asked for the third time. The one for IPv6 always comes.
+        string[] names = [$"a.{Type}", $"b.{Type}"];
+        var rounds = 0;
+        var questions = 0;
+        Respond(question => question.Type switch
+        {
+            DnsType.Ptr => [.. names.SelectMany(static name => (DnsRecord[])[Ptr(Type, name), Srv(name, "x", 80), Txt(name)]), A("x", rounds++ == 0 ? "192.0.2.9" : "2001:db8::1")],
+            DnsType.Aaaa => [A("x", "2001:db8::1")],
+            DnsType.A when ++questions % 3 == 0 => [A("x", "192.0.2.9")],
+            _ => [],
+        });
+        using var watch = Watch();
+        Follow(watch, 30);
+        Assert.IsEmpty(Follow(watch, 300));
+        Assert.IsGreaterThan(90, questions);
     }
 
     [TestMethod]
@@ -291,7 +339,10 @@ public class WatchTests
     }
 
     [TestMethod]
-    public void Order_of_the_list_does_not_depend_on_who_is_faster()
+    [DataRow(true, false, false, DisplayName = "They are on different machines")]
+    [DataRow(false, true, false, DisplayName = "They have different ports")]
+    [DataRow(false, false, true, DisplayName = "They have different texts")]
+    public void Order_of_the_list_does_not_depend_on_who_is_faster(bool hasOtherHost, bool hasOtherPort, bool hasOtherText)
     {
         var isFirst = true;
         _network.Sent += message =>
@@ -299,14 +350,18 @@ public class WatchTests
             if (message.Socket is null || !DnsMessage.TryRead(message.Bytes, out var question)) return;
             foreach (var number in isFirst ? (ReadOnlySpan<int>)[1, 2, 3] : [3, 1, 2])
             {
-                _network.Send($"192.0.2.{number}", 5353, Answer(question.Id, [(Type, DnsType.Ptr)], Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", "x", 80), Txt($"a.{Type}", $"n={number % 2}{number}"), A("x", "192.0.2.9")), "192.0.2.50", message.Source.Port);
+                var host = hasOtherHost ? $"x{number % 2}{number}" : "x";
+                _network.Send($"192.0.2.{number}", 5353, Answer(question.Id, [(Type, DnsType.Ptr)], Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", host, hasOtherPort ? number : 80), Txt($"a.{Type}", hasOtherText ? $"n={number % 2}{number}" : "n"), A(host, "192.0.2.9")), "192.0.2.50", message.Source.Port);
             }
         };
         using var first = Watch();
-        var expected = Follow(first, 5).Single().List;
+        var expected = Follow(first, 5, Show).Single().List;
+        Assert.HasCount(3, expected.Split(", "));
         isFirst = false;
         using var second = Watch();
-        Assert.AreEqual(expected, Follow(second, 5).Single().List);
+        Assert.AreEqual(expected, Follow(second, 5, Show).Single().List);
+
+        static string Show(MdnsInstance instance) => $"{instance.HostName}:{instance.Port} {instance.Text.Single()}";
     }
 
     [TestMethod]
@@ -590,13 +645,15 @@ public class WatchTests
     }
 
     /// <summary>Moves the clock, and gets all lists with the time when they came. A service is its name, its text, and its addresses besides the first one.</summary>
-    private List<(double Time, string List)> Follow(BrowserCore watch, double seconds)
+    private List<(double Time, string List)> Follow(BrowserCore watch, double seconds) => Follow(watch, seconds, static instance => string.Join(' ', [instance.Name, .. instance.Text, .. instance.Addresses.Skip(1)]));
+
+    private List<(double Time, string List)> Follow(BrowserCore watch, double seconds, Func<MdnsInstance, string> show)
     {
         List<(double, string)> lists = [];
         for (var i = 1; i <= Math.Round(seconds * 10); i++)
         {
             _network.Advance(0.1);
-            if (watch.Lists.TryRead(out var list)) lists.Add((i / 10.0, string.Join(", ", list.Select(static instance => string.Join(' ', [instance.Name, .. instance.Text, .. instance.Addresses.Skip(1)])))));
+            if (watch.Lists.TryRead(out var list)) lists.Add((i / 10.0, string.Join(", ", list.Select(show))));
         }
         return lists;
     }

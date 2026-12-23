@@ -3,6 +3,7 @@
 // See license.txt file in the project root for full license information.
 
 using System.Net;
+using XenoAtom.Mdns.Protocol;
 
 namespace XenoAtom.Mdns;
 
@@ -33,7 +34,10 @@ public sealed class MdnsInstance
     public required IReadOnlyList<IPAddress> Addresses { get; init; }
 
     /// <summary>Gets what the service tells about itself. When a key is there several times, only the first one counts.</summary>
-    public IReadOnlyList<MdnsTextEntry> Text { get; init; } = [];
+    public IReadOnlyList<MdnsTextEntry> Text { get => field ??= FoundText?.Read() ?? []; init; }
+
+    /// <summary>Gets where <see cref="Text"/> comes from, when it was found in the network.</summary>
+    internal FoundText? FoundText { get; init; }
 
     /// <summary>Gets the value of a key.</summary>
     /// <param name="key">The key. Upper and lower case are the same.</param>

@@ -72,8 +72,6 @@ public sealed class MdnsTextEntry
     /// <returns>The key, and the value when there is one.</returns>
     public override string ToString() => _value is null ? Key : $"{Key}={Value}";
 
-    internal bool IsSame(MdnsTextEntry other) => Key == other.Key && _value is null == other._value is null && _value.AsSpan().SequenceEqual(other._value);
-
     internal static bool IsValidKey(ReadOnlySpan<char> key) => key.Length > 0 && !key.ContainsAnyExceptInRange(' ', '~') && !key.Contains('=');
 
     private static byte[] GetBytes(string value)

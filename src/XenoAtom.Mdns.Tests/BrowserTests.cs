@@ -250,6 +250,23 @@ public class BrowserTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Text_can_come_with_one_version_of_IP_only(bool isIPv4)
+    {
+        _network.Sent += message =>
+        {
+            if (message.Socket is not { IsResponder: false } || !DnsMessage.TryRead(message.Bytes, out var question)) return;
+            DnsRecord[] records = [Ptr(Type, Service), Srv(Service, "other", 80), message.Source.IsIPv4 ? A("other", "192.0.2.9") : A("other", "2001:db8::9")];
+            if (message.Source.IsIPv4 == isIPv4) records = [.. records, Txt(Service, "key=1f")];
+            _network.Send(message.Source.IsIPv4 ? "192.0.2.9" : "fe80::9", 5353, Answer(question.Id, [(Type, DnsType.Ptr)], records), message.Source.ToAddress().ToString(), message.Source.Port);
+        };
+        var service = (await Find(1)).Single();
+        Assert.AreEqual("192.0.2.9, 2001:db8::9", string.Join(", ", service.Addresses));
+        Assert.AreEqual("1f", service.GetText("key"));
+    }
+
+    [TestMethod]
     public async Task Service_without_an_address_is_not_found()
     {
         Respond("192.0.2.9", Ptr(Type, Service), Srv(Service, "other", 80), Txt(Service));
@@ -322,7 +339,7 @@ public class BrowserTests
     public void Text_is_read_as_the_standard_says(string data, string expected)
     {
         // RFC 6763, section 6.4
-        Assert.AreEqual(expected, string.Join(", ", FoundService.ReadText(Convert.FromHexString(data.Replace(" ", "")))));
+        Assert.AreEqual(expected, string.Join(", ", new FoundText(Convert.FromHexString(data.Replace(" ", ""))).Read().AsEnumerable()));
     }
 
     [TestMethod]
@@ -411,6 +428,54 @@ public class BrowserTests
         Assert.AreEqual("192.0.2.9, fe80::9%1", string.Join(", ", (await Find(1)).Single().Addresses));
         Pc.Network.Update([new MdnsNetworkCard("eth0", "192.0.2.50/24")]);
         Assert.AreEqual("192.0.2.9", string.Join(", ", (await Find(1)).Single().Addresses));
+    }
+
+    [TestMethod]
+    public async Task Address_that_is_of_no_use_does_not_end_the_search()
+    {
+        // A stranger, or a machine that has only this one, answers first.
+        Pc.Network.Update([new MdnsNetworkCard("eth0", "192.0.2.50/24")]);
+        Respond("192.0.2.66", Srv(Service, "evil", 80), Txt(Service), A("evil", "fe80::66"));
+        _network.CreateMachine("192.0.2.1/24").Announce("melody");
+        _network.Cable.MaxDelay = TimeSpan.FromMilliseconds(50);
+        _network.Advance(10);
+        var found = await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("lab-pc", Type, TimeSpan.FromSeconds(3)), 3);
+        Assert.AreEqual("192.0.2.1", string.Join(", ", found!.Addresses));
+    }
+
+    [TestMethod]
+    [DoNotParallelize] // It measures the memory of the process.
+    public async Task Long_texts_of_many_machines_need_neither_much_memory_nor_time()
+    {
+        // 1,000 machines claim the same service, each with 8 KB of short entries. Only the last bytes are different.
+        Pc.Plug("eth0", _network.Cable, "192.0.2.50/16");
+        _network.IsRecording = false;
+        var entries = Enumerable.Range(0, 2000).SelectMany(static i => (byte[])[3, (byte)('a' + i / 676), (byte)('a' + i / 26 % 26), (byte)('a' + i % 26)]).ToArray();
+        var asker = (Id: (ushort)0, Port: 0);
+        _network.Sent += message =>
+        {
+            if (message.Socket is { IsResponder: false } && asker.Port == 0) asker = ((ushort)((message.Bytes[0] << 8) | message.Bytes[1]), message.Source.Port);
+        };
+        using var watch = new BrowserCore(Pc.Network, BrowserQuestion.CreateForType(Type, "type"), null, TimeSpan.FromSeconds(60));
+        watch.Start();
+        _network.Advance(0.2);
+        for (var i = 0; i < 1000; i++)
+        {
+            byte[] text = [.. entries, 4, (byte)'z', (byte)'=', (byte)(i / 100), (byte)(i % 100)];
+            _network.Send($"192.0.{100 + i / 200}.{1 + i % 200}", 5353, Answer(asker.Id, [(Type, DnsType.Ptr)], Ptr(Type, Service), Srv(Service, "x", 80), new DnsRecord(Name(Service), DnsType.Txt, 120, i < 500 ? text : [.. text.AsSpan(text.Length - 5)]), A("x", $"192.0.{100 + i / 200}.{1 + i % 200}")), "192.0.2.50", asker.Port);
+        }
+        var memory = GC.GetTotalAllocatedBytes(precise: true);
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        _network.Time.Advance(2);
+        var time = System.Diagnostics.Stopwatch.GetElapsedTime(start);
+        memory = GC.GetTotalAllocatedBytes(precise: true) - memory;
+        Assert.IsTrue(watch.Lists.TryRead(out var list));
+        // The long ones are cut before the difference, so they are one service with 500 addresses.
+        Assert.HasCount(501, list);
+        Assert.AreEqual(500, list.Max(static instance => instance.Addresses.Count));
+        Assert.HasCount(1024, list.Single(static instance => instance.Addresses.Count > 1).Text);
+        Assert.IsLessThan(20_000_000, memory);
+        Assert.IsLessThan(TimeSpan.FromSeconds(2), time);
     }
 
     // ---- Cards

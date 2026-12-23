@@ -37,8 +37,8 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     /// <summary>How long an answer to a question is accepted. A responder can take half a second.</summary>
     private const long AnswerTime = 5 * Second;
 
-    /// <summary>How many machines can answer on one card.</summary>
-    private const int MaxSenders = 1024;
+    /// <summary>How often addresses of one kind are asked for before they are left out, when the machine still tells the other kind.</summary>
+    private const int MaxAddressQuestions = 3;
 
     private readonly Dictionary<UInt128, FoundSender> _senders = [];
     private readonly (ushort Id, long Time)[] _questions = new (ushort, long)[64];
@@ -197,6 +197,11 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     private void AskForParts(FoundService service, List<(DnsName Name, DnsType Type)> questions, long now)
     {
         service.NextCheck = RecordSet.Never;
+        if (service.Host is { } known)
+        {
+            RemoveLost(known.IPv4, known.IPv6, now);
+            RemoveLost(known.IPv6, known.IPv4, now);
+        }
         if (service.Questions == MaxPartQuestions || !NeedsParts(service)) return;
         if (NeedsHost(service)) questions.Add((service.Name, DnsType.Srv));
         if (NeedsText(service))
@@ -208,18 +213,34 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         {
             questions.Add((service.Host!.Name, DnsType.A));
             questions.Add((service.Host.Name, DnsType.Aaaa));
+            foreach (var addresses in (ReadOnlySpan<FoundAddresses>)[service.Host.IPv4, service.Host.IPv6])
+            {
+                if (now - addresses.LastQuestion < Second) continue; // Another service of the machine has asked for them.
+                addresses.Questions++;
+                addresses.LastQuestion = now;
+            }
         }
         service.NextCheck = now + (Second << service.Questions++);
+    }
+
+    /// <summary>Leaves out the addresses of a kind that a machine does not have any more. Nobody says so to a simple client.</summary>
+    private void RemoveLost(FoundAddresses addresses, FoundAddresses other, long now)
+    {
+        if (!IsOld(addresses) || addresses.Questions < MaxAddressQuestions || now - addresses.LastQuestion < Second || other.List.Count == 0 || IsOld(other)) return;
+        addresses.List.Clear();
+        core.OnChanged();
     }
 
     // Who watches also has to see changes, so each part has to come once in each round. Most machines send all of them with the first answer.
     private bool IsOld(long time) => core.IsWatching && time < _lastRound;
 
+    private bool IsOld(FoundAddresses addresses) => addresses.List.Count > 0 && IsOld(addresses.Time);
+
     private bool NeedsHost(FoundService service) => service.Host is null || IsOld(service.HostTime);
 
     private bool NeedsText(FoundService service) => service.Text is null ? service.TextQuestions < MaxPartQuestions : IsOld(service.TextTime);
 
-    private bool NeedsAddresses(FoundService service) => service.Host is { } host && (host.Addresses.Count == 0 || IsOld(host.Time));
+    private bool NeedsAddresses(FoundService service) => service.Host is { } host && (!host.HasAddress || IsOld(host.IPv4) || IsOld(host.IPv6));
 
     private bool NeedsParts(FoundService service) => NeedsHost(service) || NeedsText(service) || NeedsAddresses(service);
 
@@ -253,9 +274,10 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
             if (record.Type == DnsType.Srv) OnHost(sender, service, record, now);
             else OnText(service, record, now);
         }
+        var isIndexKnown = Index != 0;
         foreach (var record in message.Records)
         {
-            if (record.Class == DnsClass.Internet && record.Type is DnsType.A or DnsType.Aaaa && record.Ttl > 0) sender.AddAddress(record.Name, Peer.Create(record.Data, 0), now);
+            if (record.Class == DnsClass.Internet && record.Type is DnsType.A or DnsType.Aaaa && record.Ttl > 0) sender.AddAddress(record.Name, Peer.Create(record.Data, 0), isIndexKnown, now);
         }
         foreach (var service in sender.Services)
         {
@@ -285,7 +307,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
             return true;
         }
         if (ttl == 0 || !name.Parent.Equals(core.Question.TypeName) || !BrowserQuestion.TryGetText(name.FirstLabel, out var label)) return true;
-        if (!core.TryTakePlace(this, sender)) return false;
+        if (!core.TryTakePlace(sender)) return false;
         service = new FoundService(name.ToName(), label);
         sender.Add(service);
         _senders.TryAdd(sender.Source.Address, sender);
@@ -326,7 +348,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     private static void OnText(FoundService service, DnsRecordRef record, long now)
     {
         if (record.Ttl == 0) return;
-        if (service.Text is null || !record.Data.SequenceEqual(service.Text)) service.Text = record.Data.ToArray();
+        if (service.Text?.IsSame(record.Data) != true) service.Text = new FoundText(record.Data);
         service.TextTime = now;
     }
 
@@ -337,7 +359,4 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         core.OnChanged();
         if (sender.Services.Count == 0) _senders.Remove(sender.Source.Address);
     }
-
-    /// <summary>Gets whether another machine can be remembered.</summary>
-    internal bool HasPlaceFor(FoundSender sender) => _senders.Count < MaxSenders || _senders.ContainsKey(sender.Source.Address);
 }

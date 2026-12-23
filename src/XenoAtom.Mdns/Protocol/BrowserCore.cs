@@ -4,6 +4,7 @@
 
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using XenoAtom.Mdns.Sockets;
 
@@ -115,15 +116,22 @@ internal sealed class BrowserCore : IDisposable
     internal void OnTextsAsked(long now) => _textEnds.Enqueue(now + TextTime);
 
     /// <summary>Gets whether one more service of a machine can be remembered. When there are too many, those who have the most lose one: a stranger must not push out all others.</summary>
-    internal bool TryTakePlace(BrowserLink link, FoundSender sender)
+    internal bool TryTakePlace(FoundSender sender)
     {
-        if (sender.Services.Count >= FoundSender.MaxServices || !link.HasPlaceFor(sender)) return false;
+        if (sender.Services.Count >= FoundSender.MaxServices) return false;
         if (_serviceCount < MaxServices)
         {
             _serviceCount++;
             return true;
         }
-        var largest = _links.SelectMany(static other => other.Senders).MaxBy(static other => other.Services.Count)!;
+        var largest = sender;
+        foreach (var link in _links)
+        {
+            foreach (var other in link.Senders)
+            {
+                if (other.Services.Count > largest.Services.Count) largest = other;
+            }
+        }
         if (largest.Services.Count <= sender.Services.Count + 1) return false;
         largest.Remove(largest.Services.First());
         return true;
@@ -282,54 +290,55 @@ internal sealed class BrowserCore : IDisposable
 
     private static bool AreSame(MdnsInstance left, MdnsInstance right)
         => left.Name == right.Name && left.HostName == right.HostName && left.Port == right.Port && left.Addresses.SequenceEqual(right.Addresses)
-            && left.Text.Count == right.Text.Count && left.Text.Zip(right.Text).All(static pair => pair.First.IsSame(pair.Second));
+            && Equals(left.FoundText, right.FoundText);
 
     /// <summary>Makes one service of what the cards have found, with IPv4 and with IPv6. Two machines that claim the same name stay two.</summary>
     private MdnsInstance[] Create(Func<FoundService, bool> isWanted)
     {
-        var all = new Dictionary<DnsName, List<(FoundService Service, List<(int Rank, IPAddress Address)> Addresses)>>(DnsNameComparer.Instance);
-        foreach (var link in _links)
+        // Strangers decide how many services have the same name, so each one is found by a key, and not compared with all others.
+        var all = new Dictionary<(DnsName Name, DnsName Host, int Port, FoundText? Text), (FoundService Service, List<(int Rank, IPAddress Address)> Addresses)>();
+        var texts = new Dictionary<(DnsName Name, DnsName Host, int Port), FoundText>();
+        // One whose text did not come belongs to the one that has it, so it has to come later.
+        foreach (var hasText in (ReadOnlySpan<bool>)[true, false])
         {
-            foreach (var service in link.Senders.SelectMany(static sender => sender.Services).Where(isWanted))
+            foreach (var link in _links)
             {
-                if (!all.TryGetValue(service.Name, out var merged)) all.Add(service.Name, merged = []);
-                var index = merged.FindIndex(other => IsSameService(other.Service, service));
-                if (index < 0)
+                foreach (var service in link.Senders.SelectMany(static sender => sender.Services).Where(isWanted))
                 {
-                    index = merged.Count;
-                    merged.Add((service, []));
-                }
-                else if (merged[index].Service.Text is null)
-                {
-                    merged[index] = (service, merged[index].Addresses);
-                }
-                foreach (var address in service.Host!.Addresses)
-                {
-                    // An address for one cable is of no use without the number of the card.
-                    if (!address.IsIPv4 && address.IsLinkLocal && link.Index == 0) continue;
-                    merged[index].Addresses.Add((GetRank(link, address), address.ToAddress(link.Index)));
+                    if (service.Text is null == hasText) continue;
+                    var key = (service.Name, service.Host!.Name, service.Port);
+                    if (hasText) texts.TryAdd(key, service.Text!);
+                    var text = service.Text ?? texts.GetValueOrDefault(key);
+                    ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(all, (key.Item1, key.Item2, key.Port, text), out var isThere);
+                    if (!isThere) entry = (service, []);
+                    foreach (var address in service.Host.Addresses) entry.Addresses.Add((GetRank(link, address), address.ToAddress(link.Index)));
                 }
             }
         }
-        // The order is always the same, so that a list only changes when something in it does.
-        return
+        MdnsInstance[] instances =
         [
-            .. all.Values.SelectMany(static merged => merged).Where(static entry => entry.Addresses.Count > 0).Select(entry => new MdnsInstance
+            .. all.Select(entry => new MdnsInstance
             {
-                Name = entry.Service.Label,
+                Name = entry.Value.Service.Label,
                 Type = Question.Type,
-                HostName = entry.Service.Host!.Name.ToString(),
-                Port = entry.Service.Port,
-                Addresses = [.. entry.Addresses.OrderBy(static address => address.Rank).ThenBy(static address => address.Address.ToString(), StringComparer.Ordinal).Select(static address => address.Address).Distinct()],
-                Text = FoundService.ReadText(entry.Service.Text),
-            }).OrderBy(static instance => instance.Name, StringComparer.OrdinalIgnoreCase).ThenBy(static instance => instance.HostName, StringComparer.OrdinalIgnoreCase).ThenBy(static instance => instance.Port)
-                .ThenBy(static instance => $"{string.Join(' ', instance.Addresses)} {string.Join(' ', instance.Text)}", StringComparer.Ordinal),
+                HostName = entry.Key.Host.ToString(),
+                Port = entry.Key.Port,
+                Addresses = [.. entry.Value.Addresses.OrderBy(static address => address.Rank).ThenBy(static address => address.Address.ToString(), StringComparer.Ordinal).Select(static address => address.Address).Distinct()],
+                FoundText = entry.Key.Text,
+            }),
         ];
+        Array.Sort(instances, Compare);
+        return instances;
     }
 
-    /// <summary>Gets whether two services with the same name are one, which two cards have found.</summary>
-    private static bool IsSameService(FoundService left, FoundService right)
-        => left.Port == right.Port && left.Host!.Name.Equals(right.Host!.Name) && (left.Text is null || right.Text is null || left.Text.AsSpan().SequenceEqual(right.Text));
+    /// <summary>Gets the order of a list. No two services are equal, so it is always the same, and a list only changes when something in it does.</summary>
+    private static int Compare(MdnsInstance left, MdnsInstance right)
+    {
+        var result = StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
+        if (result == 0) result = string.CompareOrdinal(left.HostName, right.HostName);
+        if (result == 0) result = left.Port.CompareTo(right.Port);
+        return result == 0 ? FoundText.Compare(left.FoundText, right.FoundText) : result;
+    }
 
     /// <summary>Gets the order of the addresses: first those that work most often.</summary>
     private static int GetRank(BrowserLink link, Peer address)
