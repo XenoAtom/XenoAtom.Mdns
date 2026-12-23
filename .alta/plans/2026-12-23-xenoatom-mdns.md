@@ -1,6 +1,6 @@
 ---
 title: "XenoAtom.Mdns: finding services in the local network"
-status: in-progress
+status: done
 created: 2026-12-23
 summary: "A small library without dependencies that announces and finds services in the local network, with mDNS and DNS-SD. It is tested against hostile packets, bad networks and the other implementations."
 ---
@@ -88,7 +88,7 @@ What is different from the first idea of this API:
 - [x] 7. **Documents:** `readme.md`, `doc/`, and a small sample in `samples/` that lists and announces.
 - [x] 8. **The logo:** `img/XenoAtom.Mdns.svg`, drawn by hand, and the PNG that is exported from it, for the package and the readme. One idea: something calls out in a network and its neighbours find it, without a center. It is looked at with 512, 128, 64, 32 and 16 pixels, on white and on dark, after two or three different ideas.
 - [x] 9. **Used by Melody** from the folder beside it, in its VMs. What this shows is corrected here.
-- [ ] 10. **The release** 1.0.0 on NuGet, with trusted publishing, after the steps before it are green. A project outside of the repository then uses the package.
+- [x] 10. **The release** 1.0.0 on NuGet, with trusted publishing, after the steps before it are green. A project outside of the repository then uses the package.
 
 ## How it is verified
 
