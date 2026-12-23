@@ -17,7 +17,7 @@ internal ref struct DnsMessageWriter
     internal const int NormalLength = 1232;
 
     private readonly Span<byte> _buffer;
-    private readonly int _normalLimit;
+    private int _normalLimit;
     private int _limit;
     private int _position;
     private DnsSection _section;
@@ -46,6 +46,9 @@ internal ref struct DnsMessageWriter
     /// <summary>Gets whether there is no question and no record yet.</summary>
     internal readonly bool IsEmpty => _position == DnsMessage.HeaderLength;
 
+    /// <summary>Changes the largest length for what is written from now on.</summary>
+    internal void SetLimit(int limit) => _limit = _normalLimit = Math.Min(_buffer.Length, limit);
+
     /// <summary>Says that more follows in the next message.</summary>
     internal readonly void SetTruncated() => _buffer[2] |= DnsMessage.TruncatedFlag >> 8;
 
@@ -66,7 +69,7 @@ internal ref struct DnsMessageWriter
         BinaryPrimitives.WriteUInt16BigEndian(_buffer[_position..], (ushort)type);
         BinaryPrimitives.WriteUInt16BigEndian(_buffer[(_position + 2)..], (ushort)(@class | (wantsUnicast ? 0x8000 : 0)));
         _position += 4;
-        Count(0);
+        SetCount(0, GetCount(0) + 1);
         return true;
     }
 
@@ -89,7 +92,22 @@ internal ref struct DnsMessageWriter
             return false;
         }
         _section = section;
-        Count(1 + (int)section);
+        SetCount(1 + (int)section, GetCount(1 + (int)section) + 1);
+        return true;
+    }
+
+    /// <summary>Writes all records of a name and a type, or none of them: others must never see a part of what they replace the older ones with (RFC 6762, section 10.2).</summary>
+    internal bool TryWriteRecords(DnsSection section, ReadOnlySpan<DnsRecord> records, uint largestTtl, bool flushesCache, bool isLegacy)
+    {
+        var start = (_position, _labelCount);
+        var count = GetCount(1 + (int)section);
+        foreach (var record in records)
+        {
+            if (TryWriteRecord(section, record, Math.Min(record.Ttl, largestTtl), flushesCache, isLegacy)) continue;
+            (_position, _labelCount) = start;
+            SetCount(1 + (int)section, count);
+            return false;
+        }
         return true;
     }
 
@@ -175,7 +193,7 @@ internal ref struct DnsMessageWriter
 
     private readonly int GetCount(int index) => BinaryPrimitives.ReadUInt16BigEndian(_buffer[(4 + 2 * index)..]);
 
-    private readonly void Count(int index) => BinaryPrimitives.WriteUInt16BigEndian(_buffer[(4 + 2 * index)..], (ushort)(GetCount(index) + 1));
+    private readonly void SetCount(int index, int count) => BinaryPrimitives.WriteUInt16BigEndian(_buffer[(4 + 2 * index)..], (ushort)count);
 
     /// <summary>Where the parts of the names begin. With more names than that, the later ones are only longer.</summary>
     [InlineArray(Length)]

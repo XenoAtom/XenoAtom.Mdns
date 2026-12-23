@@ -10,22 +10,27 @@ namespace XenoAtom.Mdns.Tests;
 [TestClass]
 public class DnsMessageFuzzTests
 {
+    private static readonly Action<ReadOnlySpan<byte>> s_read = static bytes =>
+    {
+        if (DnsMessage.TryRead(bytes, out var message)) Walk(message);
+    };
+
+    private static readonly DnsRecord s_other = DnsRecord.CreateTypes(DnsName.Local, 120, DnsType.A);
+
     public required TestContext TestContext { get; set; }
 
     [TestMethod]
     public void Reading_never_fails() => Fuzz.Run(TestContext, 20, static random =>
     {
         const int Count = 2000;
+        Assert.AreEqual(DnsType.Nsec, s_other.Type); // It exists before the memory is measured.
         var generator = new MessageGenerator(random);
         var accepted = 0;
         for (var i = 0; i < Count; i++)
         {
             var bytes = generator.Next();
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            var isValid = DnsMessage.TryRead(bytes, out var message);
-            if (isValid) Walk(message);
-            Assert.AreEqual(0, GC.GetAllocatedBytesForCurrentThread() - before, "Reading allocates nothing");
-            if (!isValid) continue;
+            Assert.AreEqual(0, Allocations.Measure(bytes, s_read), "Reading allocates nothing");
+            if (!DnsMessage.TryRead(bytes, out var message)) continue;
             accepted++;
             AssertSameAfterWriting(message);
         }
@@ -49,7 +54,8 @@ public class DnsMessageFuzzTests
         {
             count++;
             WalkName(record.Name, name);
-            if (record.Class == DnsClass.Internet && DnsRecord.GetNameOffset(record.Type) >= 0) WalkName(record.DataName, name);
+            if (record.Class == DnsClass.Internet && record.Type is DnsType.Ptr or DnsType.Srv) WalkName(record.DataName, name);
+            record.HasSameData(s_other);
         }
         if (count != message.AnswerCount + message.AuthorityCount + message.AdditionalCount) throw new InvalidOperationException("The number of records");
     }
@@ -71,7 +77,10 @@ public class DnsMessageFuzzTests
         List<(DnsSection Section, bool Flush, DnsRecord Record)> records = [];
         foreach (var record in message.Records)
         {
-            if (record.Class == DnsClass.Internet) records.Add((record.Section, record.FlushesCache, record.ToRecord()));
+            var copy = record.ToRecord();
+            var position = 0;
+            // The library accepts an NSEC that it cannot read, but it never writes one.
+            if (record.Class == DnsClass.Internet && (record.Type != DnsType.Nsec || DnsNameRef.TrySkip(copy.Data, ref position))) records.Add((record.Section, record.FlushesCache, copy));
         }
 
         // The names without pointers can need several messages.

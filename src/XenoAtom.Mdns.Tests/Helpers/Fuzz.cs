@@ -11,6 +11,9 @@ namespace XenoAtom.Mdns.Tests;
 /// </summary>
 internal static class Fuzz
 {
+    /// <summary>The long run leaves the other processors to those who work on the computer.</summary>
+    private const int MaxProcessors = 4;
+
     private static readonly string? s_minutes = Environment.GetEnvironmentVariable("MDNS_FUZZ_MINUTES");
     private static readonly string? s_seed = Environment.GetEnvironmentVariable("MDNS_FUZZ_SEED");
 
@@ -21,20 +24,30 @@ internal static class Fuzz
     internal static void Run(TestContext context, int normalCount, Func<Random, long> run)
     {
         var end = Environment.TickCount64 + (s_minutes is null ? 0 : (long)(double.Parse(s_minutes, CultureInfo.InvariantCulture) * 60_000));
-        var first = s_seed is not null ? int.Parse(s_seed, CultureInfo.InvariantCulture) : s_minutes is null ? 1 : Random.Shared.Next();
+        var first = s_seed is not null ? int.Parse(s_seed, CultureInfo.InvariantCulture) : s_minutes is null ? 1 : Random.Shared.Next(int.MaxValue / 2);
+        var count = s_seed is not null ? 1 : s_minutes is null ? normalCount : int.MaxValue / 2;
         long inputs = 0;
-        var seed = first;
-        for (; s_seed is not null ? seed == first : s_minutes is null ? seed < first + normalCount : Environment.TickCount64 < end; seed = unchecked(seed + 1))
+        var seeds = 0;
+        var next = first - 1;
+        // The normal run is short, and the tests beside it use the other processors.
+        Parallel.For(0, s_minutes is null || s_seed is not null ? 1 : MaxProcessors, (_, state) =>
         {
-            try
+            while (!state.IsStopped && (s_minutes is null || Environment.TickCount64 < end))
             {
-                inputs += run(new Random(seed));
+                var seed = Interlocked.Increment(ref next);
+                if (seed >= first + count) return;
+                try
+                {
+                    Interlocked.Add(ref inputs, run(new Random(seed)));
+                    Interlocked.Increment(ref seeds);
+                }
+                catch (Exception exception)
+                {
+                    state.Stop();
+                    throw new AssertFailedException($"Failed with MDNS_FUZZ_SEED={seed}: {exception.Message}", exception);
+                }
             }
-            catch (Exception exception)
-            {
-                throw new AssertFailedException($"Failed with MDNS_FUZZ_SEED={seed}: {exception.Message}", exception);
-            }
-        }
-        context.WriteLine($"{context.TestName}: {inputs:N0} inputs with the seeds {first} to {unchecked(seed - 1)}");
+        });
+        context.WriteLine($"{context.TestName}: {inputs:N0} inputs with {seeds:N0} seeds from {first}");
     }
 }

@@ -97,11 +97,11 @@ internal readonly ref struct DnsMessage
                 return length == 4;
             case DnsType.Aaaa:
                 return length == 16;
-            case DnsType.Ptr or DnsType.Srv or DnsType.Nsec:
+            case DnsType.Ptr or DnsType.Srv:
                 var position = offset + DnsRecord.GetNameOffset(type);
-                if (!DnsNameRef.TrySkip(bytes, ref position)) return false;
-                return type == DnsType.Nsec ? position <= offset + length : position == offset + length;
+                return DnsNameRef.TrySkip(bytes, ref position) && position == offset + length;
             default:
+                // An NSEC that we cannot read must not make the message invalid (RFC 6762, section 6.1).
                 return true;
         }
     }
@@ -191,7 +191,7 @@ internal readonly ref struct DnsRecordRef
     /// <summary>Gets the data as it is in the message. A name in it can have pointers.</summary>
     internal ReadOnlySpan<byte> Data { get; }
 
-    /// <summary>Gets the name in the data, for the types that have one.</summary>
+    /// <summary>Gets the name in the data of a <see cref="DnsType.Ptr"/> or a <see cref="DnsType.Srv"/>.</summary>
     internal DnsNameRef DataName => new(_message, _dataOffset + DnsRecord.GetNameOffset(Type));
 
     internal IPAddress Address => new(Data);
@@ -202,37 +202,38 @@ internal readonly ref struct DnsRecordRef
     /// <summary>Compares the data with the one of a record of the same type. Upper and lower case of names are the same.</summary>
     internal bool HasSameData(DnsRecord record)
     {
-        var offset = DnsRecord.GetNameOffset(Type);
-        if (offset < 0) return Data.SequenceEqual(record.Data);
-        if (!Data[..offset].SequenceEqual(record.Data[..offset])) return false;
+        if (!TryGetNameInData(out var start, out var end)) return Data.SequenceEqual(record.Data);
+        if (record.Data.Length < start || !Data[..start].SequenceEqual(record.Data[..start])) return false;
         Span<byte> name = stackalloc byte[DnsName.MaxLength];
         name = name[..DataName.CopyTo(name)];
-        var other = record.Data[offset..];
-        return other.Length >= name.Length && DnsName.EqualsIgnoreCase(name, other[..name.Length]) && GetDataAfterName().SequenceEqual(other[name.Length..]);
+        var other = record.Data[start..];
+        return other.Length >= name.Length && DnsName.EqualsIgnoreCase(name, other[..name.Length]) && Data[end..].SequenceEqual(other[name.Length..]);
     }
 
-    /// <summary>Creates a copy that lives longer than the message.</summary>
+    /// <summary>Creates a copy that lives longer than the message. The names in it are complete.</summary>
     internal DnsRecord ToRecord()
     {
-        var offset = DnsRecord.GetNameOffset(Type);
         byte[] data;
-        if (offset < 0 || Class != DnsClass.Internet)
+        if (TryGetNameInData(out var start, out var end))
         {
-            data = Data.ToArray();
+            Span<byte> name = stackalloc byte[DnsName.MaxLength];
+            data = [.. Data[..start], .. name[..DataName.CopyTo(name)], .. Data[end..]];
         }
         else
         {
-            Span<byte> name = stackalloc byte[DnsName.MaxLength];
-            data = [.. Data[..offset], .. name[..DataName.CopyTo(name)], .. GetDataAfterName()];
+            data = Data.ToArray();
         }
         return new DnsRecord(Name.ToName(), Type, Ttl, data);
     }
 
-    private ReadOnlySpan<byte> GetDataAfterName()
+    /// <summary>Gets where the name in the data begins and ends. There is none when the type or the class has none, or when an NSEC is not valid.</summary>
+    private bool TryGetNameInData(out int start, out int end)
     {
-        var end = _dataOffset + DnsRecord.GetNameOffset(Type);
-        DnsNameRef.TrySkip(_message, ref end);
-        return _message[end..(_dataOffset + Data.Length)];
+        start = DnsRecord.GetNameOffset(Type);
+        end = _dataOffset + start;
+        if (start < 0 || Class != DnsClass.Internet || !DnsNameRef.TrySkip(_message, ref end) || end > _dataOffset + Data.Length) return false;
+        end -= _dataOffset;
+        return true;
     }
 }
 

@@ -215,7 +215,6 @@ public class DnsMessageTests
     [DataRow("0000 8400 0000 0001 0000 0000  00 000C 0001 00000078 0001 01 61 00", DisplayName = "A name that goes on behind its data")]
     [DataRow("0000 8400 0000 0001 0000 0000  00 0021 0001 00000078 0006 0000 0000 0050", DisplayName = "A service without a host")]
     [DataRow("0000 8400 0000 0001 0000 0000  00 0021 0001 00000078 0004 0000 0000 0050 00", DisplayName = "A service whose data ends in the port")]
-    [DataRow("0000 8400 0000 0001 0000 0000  00 002F 0001 00000078 0001 01 61 00", DisplayName = "A list of types whose name goes on behind its data")]
     public void Broken_message_is_refused(string bytes) => Assert.IsFalse(DnsMessage.TryRead(Hex(bytes), out _));
 
     [TestMethod]
@@ -223,6 +222,8 @@ public class DnsMessageTests
     [DataRow("0000 8400 0000 0001 0000 0000  00 0001 0003 00000078 0003 010203", DisplayName = "Another class has another form of data")]
     [DataRow("0000 8400 0000 0001 0000 0000  00 FFFF 0001 00000078 0003 010203", DisplayName = "An unknown type")]
     [DataRow("0000 0000 0000 0000 0000 0000  0102030405", DisplayName = "Bytes behind the message")]
+    [DataRow("0000 8400 0000 0001 0000 0000  00 002F 0001 00000078 0001 01 61 00", DisplayName = "A list of types whose name goes on behind its data (RFC 6762, section 6.1)")]
+    [DataRow("0000 8400 0000 0001 0000 0000  00 002F 0001 00000078 0000", DisplayName = "An empty list of types")]
     public void Unusual_message_is_read(string bytes) => Assert.IsTrue(DnsMessage.TryRead(Hex(bytes), out _));
 
     [TestMethod]
@@ -355,23 +356,41 @@ public class DnsMessageTests
     }
 
     [TestMethod]
+    [DataRow("0001 01", DisplayName = "The name goes on behind the data")]
+    [DataRow("0000", DisplayName = "No name")]
+    [DataRow("0002 C0FF", DisplayName = "A pointer behind the message")]
+    [DataRow("0003 00 00 01", DisplayName = "Another name, and half a list")]
+    public void List_of_types_that_nobody_understands_is_only_another_one(string data)
+    {
+        // RFC 6762, section 6.1: the message must not be ignored because of it.
+        Assert.IsTrue(DnsMessage.TryRead(Hex("0000 8400 0000 0002 0000 0000  00 002F 0001 00000078 " + data + " 00 0001 0001 00000078 0004 C0000201"), out var message));
+        var found = 0;
+        foreach (var record in message.Records)
+        {
+            found++;
+            if (record.Type != DnsType.Nsec) continue;
+            Assert.IsFalse(record.HasSameData(DnsRecord.CreateTypes(DnsName.Local, 1, DnsType.A)));
+            Assert.HasCount(record.Data.Length, record.ToRecord().Data.ToArray());
+        }
+        Assert.AreEqual(2, found);
+    }
+
+    [TestMethod]
     public void Reading_allocates_nothing()
     {
         var bytes = Hex("0000 0000 0001 0001 0000 0000  05 5F68747470 04 5F746370 05 6C6F63616C 00  000C 8001  C00C 000C 0001 00000E10 0006  03 414243 C00C");
         var names = new HashSet<DnsName>(DnsNameComparer.Instance) { s_host }.GetAlternateLookup<DnsNameRef>();
         var found = 0;
-        for (var round = 0; round < 2; round++)
+        Read(bytes);
+        Assert.AreEqual(2, found);
+        for (var i = 0; i < 1000; i++) Assert.AreEqual(0, Allocations.Measure(bytes, Read));
+
+        void Read(ReadOnlySpan<byte> bytes)
         {
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            for (var i = 0; i < 1000; i++)
-            {
-                if (!DnsMessage.TryRead(bytes, out var message)) continue;
-                foreach (var question in message.Questions) found += names.Contains(question.Name) ? 0 : 1;
-                foreach (var record in message.Records) found += names.Contains(record.DataName) ? 0 : 1;
-            }
-            if (round == 1) Assert.AreEqual(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            if (!DnsMessage.TryRead(bytes, out var message)) return;
+            foreach (var question in message.Questions) found += names.Contains(question.Name) ? 0 : 1;
+            foreach (var record in message.Records) found += names.Contains(record.DataName) ? 0 : 1;
         }
-        Assert.AreEqual(4000, found);
     }
 
     private static (string Text, int End) ReadName(byte[] message, int offset)
