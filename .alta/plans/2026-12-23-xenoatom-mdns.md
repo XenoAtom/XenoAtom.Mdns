@@ -73,7 +73,7 @@ What is different from the first idea of this API:
 - **Reading a message:** no recursion, pointers in names only go back, at most 255 bytes for a name and 9,000 for a message. The numbers in the header never decide how much memory is taken. A broken message is ignored, and the reader has no exception for it.
 - **Who may speak:** only addresses of the same network (section 11). Answers count only from port 5353.
 - **No amplifier:** nothing is sent to an address outside of the network, and a flood of questions does not lead to a flood of answers.
-- **Limits** for the services of a sender, for the senders and in total. When there are too many, the sender with the most loses one, so a stranger cannot push out the others.
+- **Limits** for the services of a sender, and in total. When there are too many, the sender with the most loses one, so a stranger cannot push out the others.
 - **Names are text of strangers:** they can contain any character, also those that control a terminal. The library says so in its documentation, and who shows them has to clean them.
 - **mDNS proves nothing.** Everybody in the network can claim every name. The documentation says it, and tells the reader to check a key or a certificate. Melody believes only the key.
 
@@ -87,15 +87,15 @@ What is different from the first idea of this API:
 - [x] 6. **Tests with the others,** in the table below.
 - [x] 7. **Documents:** `readme.md`, `doc/`, and a small sample in `samples/` that lists and announces.
 - [x] 8. **The logo:** `img/XenoAtom.Mdns.svg`, drawn by hand, and the PNG that is exported from it, for the package and the readme. One idea: something calls out in a network and its neighbours find it, without a center. It is looked at with 512, 128, 64, 32 and 16 pixels, on white and on dark, after two or three different ideas.
-- [ ] 9. **Used by Melody** from the folder beside it, in its VMs. What this shows is corrected here.
+- [x] 9. **Used by Melody** from the folder beside it, in its VMs. What this shows is corrected here.
 - [ ] 10. **The release** 1.0.0 on NuGet, with trusted publishing, after the steps before it are green. A project outside of the repository then uses the package.
 
 ## How it is verified
 
-- [ ] **Each rule of the RFC** that uses MUST or SHOULD is in a table in `src/XenoAtom.Mdns.Tests/readme.md`, with its test, or with the reason why it is not done.
-- [ ] **Fuzzing:** a short run with fixed seeds in each test run, and one of at least 30 minutes before the report. Reading never throws, never hangs, and takes no more memory than its limits allow. Reading what was written gives the same.
-- [ ] **Bad networks:** 100 machines, 20 % loss, doubled packets and wrong order. In the end, all machines see the same, and no two have the same name.
-- [ ] **A long time:** 30 days on the clock of the test, with machines that come and go. The memory does not grow, and the traffic stays within the RFC.
+- [x] **Each rule of the RFC** that uses MUST or SHOULD is in a table in `src/XenoAtom.Mdns.Tests/readme.md`, with its test, or with the reason why it is not done.
+- [x] **Fuzzing:** a short run with fixed seeds in each test run, and one of at least 30 minutes before the report. Reading never throws, never hangs, and takes no more memory than its limits allow. Reading what was written gives the same.
+- [x] **Bad networks:** 100 machines, 20 % loss, doubled packets and wrong order. In the end, all machines see the same, and no two have the same name.
+- [x] **A long time:** 30 days on the clock of the test, with machines that come and go. The memory does not grow, and the traffic stays within the RFC.
 - [x] **The other implementations,** in both directions, meaning they find us and we find them:
 
 | Other side | Where |
@@ -105,9 +105,9 @@ What is different from the first idea of this API:
 | The mDNS service of Windows 10.0.26300 (`DnsServiceBrowse`, `Resolve-DnsName`) | Windows, by hand: `eng/interop/Windows.cs` |
 | Two of our own on one machine, beside one of the others | Both |
 
-- [ ] Works with NativeAOT and trimming, without warnings. The CI publishes the sample with NativeAOT and runs it.
-- [ ] After the start, a question that does not concern the program allocates nothing.
-- [ ] All tests pass on Windows and Linux, also on busy processors and without runtime async. The CI is green.
+- [x] Works with NativeAOT and trimming, without warnings. The CI publishes the sample with NativeAOT and runs it.
+- [x] After the start, a question that does not concern the program allocates nothing.
+- [x] All tests pass on Windows and Linux, also on busy processors and without runtime async. The CI is green.
 
 No automatic test sends anything into the network of the PC. The check with Windows is done by hand: we announce only on a virtual card, such as the one of WSL. Windows itself asks on all cards, so the test uses a made-up name.
 
