@@ -11,7 +11,7 @@ namespace XenoAtom.Mdns;
 /// Tells the local network which services this program offers, and answers who asks for them (mDNS, RFC 6762, and DNS-SD, RFC 6763).
 /// </summary>
 /// <remarks>
-/// <para>One responder can announce many services. It shares the UDP port 5353 with the other programs of the machine.</para>
+/// <para>One responder can announce many services. It shares the UDP port 5353 with the other programs of the machine. A firewall has to let UDP packets to this port in.</para>
 /// <para>It needs no network to start, and never fails later: cards can come and go, and what does not work is tried again. <see cref="Problem"/> says what is wrong.</para>
 /// <para>All members can be used by several threads at the same time.</para>
 /// </remarks>

@@ -12,7 +12,8 @@ namespace XenoAtom.Mdns;
 /// Finds services in the local network (mDNS, RFC 6762, and DNS-SD, RFC 6763).
 /// </summary>
 /// <remarks>
-/// <para>It asks from a free port on each network card and gets direct answers. So it needs no open port in a firewall, and works beside the mDNS service of the system.</para>
+/// <para>It asks from a free port on each network card and gets direct answers, so it works beside the mDNS service of the system.</para>
+/// <para>The firewall of Windows lets these answers in without a rule. A strict firewall on Linux stops them, and nothing is found, until it lets UDP packets in that come <i>from</i> port 5353.</para>
 /// <para><b>What it finds proves nothing</b>, and was written by strangers: see <see cref="MdnsInstance"/>.</para>
 /// <para>It holds nothing between two calls, so there is nothing to dispose. All members can be used by several threads at the same time.</para>
 /// </remarks>

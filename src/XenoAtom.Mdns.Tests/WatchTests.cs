@@ -96,6 +96,21 @@ public class WatchTests
     }
 
     [TestMethod]
+    public void Firewall_of_Windows_lets_all_answers_in()
+    {
+        // The answers come soon after a question, also with long pauses between the questions and when packets are lost.
+        Pc.HasFirewall = true;
+        var (_, announcement) = _network.CreateMachine("192.0.2.1/24").Announce("melody");
+        _network.Advance(10);
+        _network.Cable.Loss = 0.1;
+        _network.Cable.MaxDelay = TimeSpan.FromMilliseconds(200);
+        using var watch = Watch(60);
+        Assert.AreEqual("lab-pc", string.Join(" | ", Follow(watch, 3600).Select(static entry => entry.List)));
+        announcement.SetText([new("key", "1f")]);
+        Assert.AreEqual("lab-pc key=1f", string.Join(" | ", Follow(watch, 200).Select(static entry => entry.List)));
+    }
+
+    [TestMethod]
     public void Changes_of_a_simple_responder_are_seen_too()
     {
         // It only sends what was asked for, and needs some time for it.

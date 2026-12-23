@@ -175,6 +175,9 @@ internal sealed class TestMachine : IMdnsSystem
 
     internal MdnsNetwork Network { get; }
 
+    /// <summary>Whether a direct message to a free port only arrives up to 3 seconds after the last question to the group, as with the firewall of Windows. Its documentation says 3 seconds in one place and 4 in another.</summary>
+    internal bool HasFirewall { get; set; }
+
     /// <summary>What the cards say when somebody opens a socket, by the name of the card.</summary>
     internal Dictionary<string, SocketError> OpenErrors { get; } = [];
 
@@ -250,6 +253,7 @@ internal sealed class TestMachine : IMdnsSystem
 internal sealed class TestSocket(TestNetwork network, TestMachine machine, Cable cable, string cardName, Peer address, bool isResponder, MessageHandler handler) : MdnsSocket
 {
     private bool _isClosed;
+    private TimeSpan? _lastQuestion;
 
     internal TestMachine Machine => machine;
 
@@ -273,6 +277,7 @@ internal sealed class TestSocket(TestNetwork network, TestMachine machine, Cable
         Assert.IsFalse(_isClosed, "A closed socket is not used");
         if (machine.SendFault is not null) throw machine.SendFault;
         if (machine.SendErrors.TryGetValue(cardName, out var error)) return error;
+        if (target is null) _lastQuestion = network.Time.Now;
         // A cable that is not there takes everything, as on most systems.
         if (cable.Sockets.Contains(this)) cable.Send(new WireMessage(network.Time.Now, cable, this, target is { } peer ? GetSource(peer) : address, target, message.ToArray()));
         return SocketError.Success;
@@ -293,7 +298,9 @@ internal sealed class TestSocket(TestNetwork network, TestMachine machine, Cable
 
     internal void Receive(WireMessage message)
     {
-        if (!_isClosed && cable.Sockets.Contains(this)) handler(message.Bytes, message.Source);
+        if (_isClosed || !cable.Sockets.Contains(this)) return;
+        if (machine.HasFirewall && !isResponder && !(network.Time.Now - _lastQuestion <= TimeSpan.FromSeconds(3))) return;
+        handler(message.Bytes, message.Source);
     }
 
     public override void Dispose()
