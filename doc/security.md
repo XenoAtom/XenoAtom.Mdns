@@ -25,4 +25,5 @@
 
 - **Take the names.** A stranger who claims each name you try can force the responder to take another one each time. After some tries it slows down, as the standard asks for, and does not flood the network.
 - **Fill the lists** of a browser with services that are not there, up to the limits above.
+- **Use up the direct answers.** One who asks from many forged addresses takes all of the 100 direct answers per second. Then others get none until it stops, except to questions whose answer goes to the group.
 - **Hide a service.** Whoever forges the address of a machine can say goodbye for it. The browser believes a goodbye only when it comes from the address that has the service, but in a local network this is no protection.
