@@ -73,15 +73,22 @@ internal readonly record struct CardAddress(IPAddress Address, int PrefixLength)
         return hostLength == 128 || differentBits >> hostLength == 0; // A shift by 128 does nothing.
     }
 
+    /// <summary>Gets whether a card can have this address in a network with this length.</summary>
+    internal static bool IsValid(IPAddress address, int prefixLength)
+    {
+        var isIPv4 = address.AddressFamily == AddressFamily.InterNetwork;
+        if (prefixLength < 0 || prefixLength > (isIPv4 ? 32 : 128)) return false;
+        return isIPv4 ? !address.Equals(IPAddress.Any) && address.GetAddressBytes()[0] < 224 : !address.Equals(IPAddress.IPv6Any) && !address.IsIPv4MappedToIPv6 && !address.IsIPv6Multicast;
+    }
+
     internal static CardAddress Parse(string? text, string parameter)
     {
         var slash = text?.IndexOf('/') ?? -1;
-        if (slash < 0 || !IPAddress.TryParse(text.AsSpan(0, slash), out var address) || !int.TryParse(text.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
-            || length > (address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128))
+        if (slash < 0 || !IPAddress.TryParse(text.AsSpan(0, slash), out var address) || !int.TryParse(text.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var length))
         {
             throw new ArgumentException($"'{text}' is not an address with the length of its network, such as '192.168.1.50/24' or 'fe80::1/64'.", parameter);
         }
-        if (address.IsIPv4MappedToIPv6 || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || address.IsIPv6Multicast || (address.AddressFamily == AddressFamily.InterNetwork && address.GetAddressBytes()[0] >= 224))
+        if (!IsValid(address, length))
         {
             throw new ArgumentException($"'{text}' cannot be the address of a network card.", parameter);
         }

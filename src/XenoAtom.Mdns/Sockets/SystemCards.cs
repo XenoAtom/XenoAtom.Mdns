@@ -4,7 +4,6 @@
 
 using System.ComponentModel;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
 
 namespace XenoAtom.Mdns.Sockets;
 
@@ -56,7 +55,7 @@ internal sealed class SystemCards : ISystemCards
     // Linux tells in this way that only an IPv6 address has changed.
     private void OnAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e) => _changed!();
 
-    private static MdnsNetworkCard? TryCreate(NetworkInterface system)
+    internal static MdnsNetworkCard? TryCreate(NetworkInterface system)
     {
         try
         {
@@ -68,7 +67,8 @@ internal sealed class SystemCards : ISystemCards
             List<string> addresses = [];
             foreach (var unicast in properties.UnicastAddresses)
             {
-                if (unicast.Address.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)) continue;
+                // While a system waits for an address, it can have 0.0.0.0 for a moment.
+                if (!CardAddress.IsValid(unicast.Address, unicast.PrefixLength)) continue;
                 // An address that is still being checked cannot be used, and the system tells when it can.
                 if (OperatingSystem.IsWindows() && unicast.DuplicateAddressDetectionState is not (DuplicateAddressDetectionState.Preferred or DuplicateAddressDetectionState.Deprecated)) continue;
                 addresses.Add(FormattableString.Invariant($"{unicast.Address}/{unicast.PrefixLength}"));

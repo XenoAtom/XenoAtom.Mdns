@@ -2,6 +2,7 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using XenoAtom.Mdns.Protocol;
@@ -106,6 +107,85 @@ public class CardTests
         }
 
         public void Stop() => Changed = Changed is null ? throw new InvalidOperationException() : null;
+    }
+
+    [TestMethod]
+    public void Address_of_the_system_that_is_of_no_use_is_left_out()
+    {
+        // A system can have such an address for a moment, for example while it waits for one.
+        var card = SystemCards.TryCreate(new SystemCard(("0.0.0.0", 0), ("192.0.2.1", 24), ("192.0.2.2", 255), ("fe80::1%7", 64), ("::", 128)));
+        Assert.AreEqual("eth0 (192.0.2.1/24, fe80::1/64)", card?.ToString());
+        Assert.IsNull(SystemCards.TryCreate(new SystemCard(("0.0.0.0", 0))));
+    }
+
+    private sealed class SystemCard(params (string Address, int PrefixLength)[] addresses) : NetworkInterface
+    {
+        public override string Name => "eth0";
+
+        public override OperationalStatus OperationalStatus => OperationalStatus.Up;
+
+        public override NetworkInterfaceType NetworkInterfaceType => NetworkInterfaceType.Ethernet;
+
+        public override bool SupportsMulticast => true;
+
+        public override IPInterfaceProperties GetIPProperties() => new Properties(addresses);
+
+        private sealed class Properties((string Address, int PrefixLength)[] addresses) : IPInterfaceProperties
+        {
+            public override UnicastIPAddressInformationCollection UnicastAddresses => new Collection([.. addresses.Select(static address => new Information(IPAddress.Parse(address.Address), address.PrefixLength))]);
+
+            public override IPv4InterfaceProperties GetIPv4Properties() => null!;
+
+            public override IPv6InterfaceProperties GetIPv6Properties() => null!;
+
+            public override bool IsDnsEnabled => throw new NotSupportedException();
+
+            public override string DnsSuffix => throw new NotSupportedException();
+
+            public override bool IsDynamicDnsEnabled => throw new NotSupportedException();
+
+            public override MulticastIPAddressInformationCollection MulticastAddresses => throw new NotSupportedException();
+
+            public override IPAddressInformationCollection AnycastAddresses => throw new NotSupportedException();
+
+            public override IPAddressCollection DnsAddresses => throw new NotSupportedException();
+
+            public override GatewayIPAddressInformationCollection GatewayAddresses => throw new NotSupportedException();
+
+            public override IPAddressCollection DhcpServerAddresses => throw new NotSupportedException();
+
+            public override IPAddressCollection WinsServersAddresses => throw new NotSupportedException();
+        }
+
+        private sealed class Collection(UnicastIPAddressInformation[] items) : UnicastIPAddressInformationCollection
+        {
+            public override IEnumerator<UnicastIPAddressInformation> GetEnumerator() => ((IEnumerable<UnicastIPAddressInformation>)items).GetEnumerator();
+        }
+
+        private sealed class Information(IPAddress address, int prefixLength) : UnicastIPAddressInformation
+        {
+            public override IPAddress Address => address;
+
+            public override int PrefixLength => prefixLength;
+
+            public override DuplicateAddressDetectionState DuplicateAddressDetectionState => DuplicateAddressDetectionState.Preferred;
+
+            public override IPAddress IPv4Mask => throw new NotSupportedException();
+
+            public override long AddressPreferredLifetime => throw new NotSupportedException();
+
+            public override long AddressValidLifetime => throw new NotSupportedException();
+
+            public override long DhcpLeaseLifetime => throw new NotSupportedException();
+
+            public override PrefixOrigin PrefixOrigin => throw new NotSupportedException();
+
+            public override SuffixOrigin SuffixOrigin => throw new NotSupportedException();
+
+            public override bool IsDnsEligible => throw new NotSupportedException();
+
+            public override bool IsTransient => throw new NotSupportedException();
+        }
     }
 
     [TestMethod]
