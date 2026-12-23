@@ -1,0 +1,287 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// Licensed under the BSD-Clause 2 license.
+// See license.txt file in the project root for full license information.
+
+using System.Net.Sockets;
+using XenoAtom.Mdns.Protocol;
+using static XenoAtom.Mdns.Tests.MessageText;
+
+namespace XenoAtom.Mdns.Tests;
+
+/// <summary>Cards that come and go, change their addresses, or do not work, and a computer that sleeps.</summary>
+[TestClass]
+public class CardTests
+{
+    private const string Service = "lab-pc._melody._tcp";
+
+    private readonly TestNetwork _network = new();
+
+    [TestMethod]
+    public void Card_that_comes_later_is_used()
+    {
+        var machine = _network.CreateMachine();
+        var (responder, announcement) = machine.Announce("melody");
+        _network.Advance(60);
+        Assert.IsFalse(announcement.IsAnnounced);
+        Assert.IsNull(responder.Problem, "It is normal that there is no network yet");
+        Assert.AreEqual(0, _network.Time.ActiveTimers);
+        machine.Plug("eth0", _network.Cable, "192.0.2.1/24");
+        _network.Advance(1);
+        Assert.IsTrue(announcement.IsAnnounced);
+        machine.Unplug("eth0");
+        Assert.IsFalse(announcement.IsAnnounced);
+        _network.Advance(1);
+        Assert.AreEqual(0, machine.OpenSockets);
+        machine.Plug("eth0", _network.Cable, "192.0.2.1/24");
+        Assert.IsFalse(announcement.IsAnnounced, "Another machine can have the name now, so it is asked for again");
+        _network.Advance(1);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.AreEqual(1, machine.OpenSockets);
+    }
+
+    [TestMethod]
+    public void Card_that_goes_while_the_socket_works_says_goodbye()
+    {
+        // The program takes the card out of its list. The network behind it hears it.
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        var (_, _) = machine.Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+        machine.Network.Update([]);
+        Assert.AreEqual(0, machine.OpenSockets);
+        Assert.AreEqual("Answer melody.local A 0 192.0.2.1", Records(_network.Take().Single().Bytes)[0]);
+    }
+
+    [TestMethod]
+    public void Card_that_comes_back_at_once_is_used_again()
+    {
+        // The old one still says goodbye.
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        var (_, announcement) = machine.Announce("melody");
+        for (var i = 0; i < 20; i++)
+        {
+            _network.Advance(0.9);
+            machine.Network.Update([]);
+            _network.Advance(0.05 * i);
+            machine.Plug("eth0", _network.Cable, "192.0.2.1/24");
+        }
+        _network.Advance(2);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.AreEqual(1, machine.OpenSockets);
+    }
+
+    [TestMethod]
+    public void New_address_is_announced_and_the_name_stays()
+    {
+        // RFC 6762, section 8.4
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        var (_, announcement) = machine.Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+
+        // One more
+        machine.Plug("eth0", _network.Cable, "192.0.2.1/24", "192.0.2.77/24");
+        Assert.IsTrue(announcement.IsAnnounced);
+        _network.Advance(10);
+        CollectionAssert.AreEqual((string[])["Answer melody.local A 120 192.0.2.1", "Answer melody.local A 120 192.0.2.77"], Records(_network.Take()[0].Bytes)[..2]);
+
+        // The old one goes. The cache-flush bit removes it from the lists of the others.
+        machine.Plug("eth0", _network.Cable, "192.0.2.77/24");
+        Assert.IsTrue(announcement.IsAnnounced);
+        _network.Advance(10);
+        CollectionAssert.AreEqual((string[])["Answer melody.local A 120 192.0.2.77"], Records(_network.Take()[0].Bytes)[..1]);
+
+        // The other kind comes. Its network does not know us yet.
+        machine.Plug("eth0", _network.Cable, "192.0.2.77/24", "fe80::1/64");
+        _network.Advance(10);
+        var messages = _network.Take();
+        CollectionAssert.AreEqual((string[])["Answer melody.local A 120 192.0.2.77", "Answer melody.local Aaaa 120 fe80::1"], Records(messages.First(static message => message.Source.IsIPv4).Bytes)[..2]);
+        Assert.StartsWith("Authority", Records(messages.First(static message => !message.Source.IsIPv4).Bytes)[0]);
+    }
+
+    [TestMethod]
+    public void Card_in_another_network_asks_again()
+    {
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        var (_, announcement) = machine.Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+        machine.Plug("eth0", _network.CreateCable(), "198.51.100.1/24");
+        Assert.IsFalse(announcement.IsAnnounced);
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        CollectionAssert.AreEqual((string[])["Authority", "Authority", "Authority", "Answer", "Answer", "Answer"], _network.Take().Select(static message => Records(message.Bytes)[0].Split(' ')[0]).ToArray());
+    }
+
+    [TestMethod]
+    public void Same_cards_change_nothing()
+    {
+        var machine = _network.CreateMachine("192.0.2.1/24", "fe80::1/64");
+        machine.Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+        machine.Plug("eth0", _network.Cable, "fe80::1/64", "192.0.2.1/24");
+        _network.Advance(10);
+        Assert.IsEmpty(_network.Take());
+        Assert.AreEqual(2, machine.OpenedSockets);
+    }
+
+    [TestMethod]
+    public void Each_network_gets_the_addresses_of_its_card()
+    {
+        // RFC 6762, section 14. The inspector checks each message.
+        var other = _network.CreateCable();
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.Plug("eth1", other, "198.51.100.1/24");
+        var (responder, announcement) = machine.Announce("melody");
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.AreEqual("melody", responder.HostName);
+        Assert.HasCount(6, _network.Take().Where(message => message.Cable == other).ToArray());
+
+        // Another machine in one of the networks has the name: the machine has the same new one in both of them, and the other network forgets the old one.
+        _network.Send("192.0.2.9", 5353, Answer(A("melody", "192.0.2.9")));
+        _network.Sent += Defend;
+        _network.Advance(20);
+        Assert.AreEqual("melody-2", responder.HostName);
+        var records = _network.Take().Where(message => message.Cable == other).SelectMany(static message => Records(message.Bytes)).ToArray();
+        CollectionAssert.Contains(records, "Answer melody.local A 0 198.51.100.1");
+        CollectionAssert.Contains(records, "Answer melody-2.local A 120 198.51.100.1");
+        CollectionAssert.Contains(records, "Answer lab-pc._melody._tcp.local Srv 120 melody-2.local 7700");
+
+        void Defend(WireMessage message)
+        {
+            if (message.Socket is not null && message.Cable == _network.Cable && Records(message.Bytes).Any(static record => record.StartsWith("Authority melody.", StringComparison.Ordinal))) _network.Send("192.0.2.9", 5353, Answer(A("melody", "192.0.2.9")));
+        }
+    }
+
+    [TestMethod]
+    public void Two_cards_in_the_same_network_are_no_conflict()
+    {
+        // RFC 6762, section 14: a notebook with a cable and with a radio
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.Plug("wlan0", _network.Cable, "192.0.2.2/24");
+        var (responder, announcement) = machine.Announce("melody");
+        _network.Advance(60);
+        Assert.AreEqual("melody", responder.HostName);
+        Assert.AreEqual("lab-pc", announcement.Name);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.IsLessThan(30, _network.Take().Length, "Both cards do not answer each other for ever");
+
+        // The one who asks hears both addresses.
+        _network.Send("192.0.2.9", 5353, Ask("melody", DnsType.A));
+        _network.Advance(10);
+        var records = _network.Take()[1..].SelectMany(static message => Records(message.Bytes)).ToHashSet();
+        Assert.IsTrue(records.IsSupersetOf(["Answer melody.local A 120 192.0.2.1", "Answer melody.local A 120 192.0.2.2"]));
+        _network.Advance(600);
+        Assert.IsEmpty(_network.Take());
+        Assert.AreEqual("melody", responder.HostName);
+    }
+
+    [TestMethod]
+    public void Bridge_that_sends_our_messages_back_is_no_conflict()
+    {
+        // A radio network and a cable that are connected twice, or a proxy
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        var (responder, announcement) = machine.Announce("melody");
+        _network.Sent += message =>
+        {
+            if (message.Socket is not null) _network.Time.Plan(TimeSpan.FromMilliseconds(3), () => _network.Send("192.0.2.200", 5353, message.Bytes));
+        };
+        _network.Advance(60);
+        Assert.AreEqual("melody", responder.HostName);
+        Assert.AreEqual("lab-pc", announcement.Name);
+        Assert.IsTrue(announcement.IsAnnounced);
+    }
+
+    [TestMethod]
+    public void Card_that_does_not_work_is_tried_again()
+    {
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.OpenErrors["eth0"] = SocketError.AddressAlreadyInUse;
+        var (responder, announcement) = machine.Announce("melody");
+        Assert.AreEqual("The network card eth0 cannot be used with IPv4: another program uses the port 5353 and does not share it", responder.Problem);
+        _network.Advance(3600);
+        // After 1, 2, 4, 8, 16 and 32 seconds, and then each minute
+        Assert.IsTrue(machine.OpenedSockets is > 60 and < 70, $"{machine.OpenedSockets} attempts in an hour");
+        machine.OpenErrors.Clear();
+        _network.Advance(62);
+        Assert.IsNull(responder.Problem);
+        Assert.IsTrue(announcement.IsAnnounced);
+    }
+
+    [TestMethod]
+    public void Card_that_does_not_work_does_not_disturb_the_others()
+    {
+        var other = _network.CreateCable();
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.Plug("eth1", other, "198.51.100.1/24");
+        machine.OpenErrors["eth1"] = SocketError.AccessDenied;
+        var (responder, announcement) = machine.Announce("melody");
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.StartsWith("The network card eth1 cannot be used with IPv4: ", responder.Problem);
+    }
+
+    [TestMethod]
+    public void Card_that_cannot_send_begins_again()
+    {
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        var (responder, announcement) = machine.Announce("melody");
+        _network.Advance(10);
+        machine.SendErrors["eth0"] = SocketError.NetworkUnreachable;
+        _network.Send("192.0.2.9", 5353, Ask(Service, DnsType.Srv));
+        _network.Advance(0.5);
+        Assert.IsFalse(announcement.IsAnnounced);
+        Assert.StartsWith("The network card eth0 cannot be used with IPv4: ", responder.Problem);
+        Assert.AreEqual(0, machine.OpenSockets);
+        _network.Advance(10);
+        Assert.IsFalse(announcement.IsAnnounced);
+        machine.SendErrors.Clear();
+        _network.Take();
+        _network.Advance(20);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.IsNull(responder.Problem);
+        Assert.StartsWith("Authority", Records(_network.Take()[0].Bytes)[0], "The card was away, so the names are asked for again");
+    }
+
+    [TestMethod]
+    public void Computer_that_has_slept_asks_again()
+    {
+        // RFC 6762, section 8: also after sleep
+        var (_, announcement) = _network.CreateMachine("192.0.2.1/24").Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+        _network.Time.Sleep(TimeSpan.FromSeconds(30));
+        _network.Send("192.0.2.9", 5353, Ask("other", DnsType.A));
+        _network.Advance(1);
+        Assert.HasCount(1, _network.Take(), "The clock was only corrected");
+        _network.Time.Sleep(TimeSpan.FromHours(8));
+        _network.Send("192.0.2.9", 5353, Ask("other", DnsType.A));
+        Assert.IsTrue(announcement.IsAnnounced);
+        _network.Advance(0.01);
+        Assert.IsFalse(announcement.IsAnnounced);
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.HasCount(7, _network.Take());
+        // The clock is set back, for example by the program that sets it from the network.
+        _network.Time.Sleep(TimeSpan.FromHours(-8));
+        _network.Send("192.0.2.9", 5353, Ask("other", DnsType.A));
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.HasCount(1, _network.Take());
+    }
+
+    [TestMethod]
+    public void Many_addresses_are_all_told()
+    {
+        var addresses = Enumerable.Range(1, 200).Select(static i => $"192.0.2.{i}/24").ToArray();
+        var (_, announcement) = _network.CreateMachine(addresses).Announce("melody");
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        _network.Take();
+        _network.Send("192.0.2.222", 5353, Ask([("melody", DnsType.A)], known: [.. Enumerable.Range(1, 70).Select(static i => A("melody", $"192.0.2.{i}"))]));
+        _network.Advance(1);
+        Assert.AreEqual(200, _network.Take()[1..].Sum(static message => Records(message.Bytes).Count(static record => record.StartsWith("Answer melody.local A", StringComparison.Ordinal))));
+    }
+}

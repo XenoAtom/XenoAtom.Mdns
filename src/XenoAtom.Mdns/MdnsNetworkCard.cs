@@ -5,6 +5,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using XenoAtom.Mdns.Sockets;
 
 namespace XenoAtom.Mdns;
 
@@ -37,12 +38,17 @@ public sealed class MdnsNetworkCard
     public IReadOnlyList<string> Addresses { get; }
 
     /// <summary>
-    /// Gets the number of the card in the system (the interface index). The default is 0: the number is looked up with <see cref="Name"/>. On Linux this needs no rights, and a service in a sandbox can do it.
+    /// Gets the number of the card in the system (the interface index). The default is 0: the number is looked up with <see cref="Name"/> when it is needed, which is only for IPv6.
     /// </summary>
+    /// <remarks>
+    /// On Linux the lookup needs no rights, but the system opens a socket for it, which a sandbox can refuse. <see cref="MdnsResponder.Problem"/> then has the name of the card, and the program has to give the number here.
+    /// </remarks>
     public int Index { get; init { ArgumentOutOfRangeException.ThrowIfNegative(value); field = value; } }
 
     /// <summary>Gets the addresses for the library.</summary>
     internal ReadOnlySpan<CardAddress> CardAddresses => _addresses;
+
+    internal bool HasAddress(bool isIPv4) => Array.Exists(_addresses, address => address.IsIPv4 == isIPv4);
 
     /// <summary>Gets the name and the addresses, such as <c>eth0 (192.168.1.50/24)</c>.</summary>
     /// <returns>A text for a person.</returns>
@@ -52,6 +58,21 @@ public sealed class MdnsNetworkCard
 /// <summary>An address of a card with the length of its network.</summary>
 internal readonly record struct CardAddress(IPAddress Address, int PrefixLength)
 {
+    private readonly Peer _peer = Peer.Create(Address, 0);
+
+    internal bool IsIPv4 => _peer.IsIPv4;
+
+    internal bool IsSame(Peer other) => other.IsIPv4 == _peer.IsIPv4 && other.Address == _peer.Address;
+
+    /// <summary>Gets whether another address is in the same network.</summary>
+    internal bool Contains(Peer other)
+    {
+        if (other.IsIPv4 != _peer.IsIPv4) return false;
+        var differentBits = _peer.Address ^ other.Address;
+        var hostLength = (_peer.IsIPv4 ? 32 : 128) - PrefixLength;
+        return hostLength == 128 || differentBits >> hostLength == 0; // A shift by 128 does nothing.
+    }
+
     internal static CardAddress Parse(string? text, string parameter)
     {
         var slash = text?.IndexOf('/') ?? -1;

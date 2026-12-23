@@ -10,10 +10,11 @@ namespace XenoAtom.Mdns;
 public sealed class MdnsResponderOptions
 {
     /// <summary>
-    /// Gets the name of the machine in the local network, without <c>.local</c>, such as <c>melody-4f2a91c0</c>. By default it is the name of the computer with a random part, which nobody else has.
+    /// Gets the name of the machine in the local network, without <c>.local</c>, such as <c>melody-4f2a91c0</c>. By default it is the name of the computer with a random part, which nobody else has. It is another one at each start.
     /// </summary>
     /// <remarks>
-    /// Do not use the plain name of the computer when its system may have an mDNS service of its own, such as Avahi, Bonjour or the one of Windows: it already uses this name, and one of both would have to take another one.
+    /// <para>A machine that stays in the network should give a name of its own that is always the same, for example with a random part that it has stored.</para>
+    /// <para>Do not use the plain name of the computer when its system may have an mDNS service of its own, such as Avahi, Bonjour or the one of Windows: it already uses this name, and one of both would have to take another one.</para>
     /// </remarks>
     /// <exception cref="ArgumentException">The name is empty, has a dot, a space or a control character, or has more than 63 bytes as UTF-8.</exception>
     public string? HostName

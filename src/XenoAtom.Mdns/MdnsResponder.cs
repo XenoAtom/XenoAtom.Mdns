@@ -3,6 +3,7 @@
 // See license.txt file in the project root for full license information.
 
 using System.Security.Cryptography;
+using XenoAtom.Mdns.Protocol;
 
 namespace XenoAtom.Mdns;
 
@@ -16,6 +17,8 @@ namespace XenoAtom.Mdns;
 /// </remarks>
 public sealed class MdnsResponder : IAsyncDisposable
 {
+    private readonly ResponderCore _core;
+
     /// <summary>Creates a responder with the cards of the system and a name that nobody else has.</summary>
     public MdnsResponder() : this(new MdnsResponderOptions())
     {
@@ -26,7 +29,7 @@ public sealed class MdnsResponder : IAsyncDisposable
     public MdnsResponder(MdnsResponderOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        HostName = options.HostName ?? CreateHostName(Environment.MachineName);
+        _core = new ResponderCore(options.HostName ?? CreateHostName(Environment.MachineName), options.Network, () => Changed?.Invoke(this, EventArgs.Empty));
     }
 
     /// <summary>
@@ -37,10 +40,10 @@ public sealed class MdnsResponder : IAsyncDisposable
     /// <summary>
     /// Gets the name of this machine in the local network now, without <c>.local</c>. When another machine has the name, this one takes the next free one, such as <c>melody-2</c>.
     /// </summary>
-    public string HostName { get; }
+    public string HostName => _core.HostName;
 
     /// <summary>Gets what is wrong, for a person, or <see langword="null"/>. An example is a port that another program does not share.</summary>
-    public string? Problem => null;
+    public string? Problem => _core.Problem;
 
     /// <summary>Adds a service. It can be before or after <see cref="Start"/>.</summary>
     /// <param name="service">The service.</param>
@@ -50,20 +53,20 @@ public sealed class MdnsResponder : IAsyncDisposable
     public MdnsAnnouncement Add(MdnsService service)
     {
         ArgumentNullException.ThrowIfNull(service);
-        return new MdnsAnnouncement(service);
+        return new MdnsAnnouncement(_core, service);
     }
 
     /// <summary>
     /// Begins: asks the network whether the names are free, which takes about a second, announces the services, and answers from then on. A second call does nothing.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The responder was disposed.</exception>
-    public void Start() => Changed?.Invoke(this, EventArgs.Empty);
+    public void Start() => _core.Start();
 
     /// <summary>
     /// Says goodbye, so that the services disappear at once from the lists of the others, and closes everything. This takes up to a second when something was announced just before.
     /// </summary>
     /// <returns>A task that ends when everything is closed.</returns>
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => new(_core.CloseAsync());
 
     /// <summary>Creates a name that nobody else has: the plain name of the computer can already belong to an mDNS service of its system.</summary>
     internal static string CreateHostName(string machineName)
