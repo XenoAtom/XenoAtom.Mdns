@@ -27,6 +27,7 @@ public sealed class MdnsNetwork
 
     /// <summary>Creates a network with the cards that the program names.</summary>
     /// <param name="cards">The cards. There can be none until <see cref="Update"/>.</param>
+    /// <exception cref="ArgumentException">A card is <see langword="null"/>, or two cards have the same name.</exception>
     public MdnsNetwork(params IEnumerable<MdnsNetworkCard> cards) : this(UdpSystem.Instance, cards)
     {
     }
@@ -113,6 +114,7 @@ public sealed class MdnsNetwork
     /// Says which cards there are now. Those that are missing are not used any more, and new ones are used at once. A card with the same name whose addresses have changed is told to the network again.
     /// </summary>
     /// <param name="cards">All cards, not only those that have changed. Leave out those without a cable.</param>
+    /// <exception cref="ArgumentException">A card is <see langword="null"/>, or two cards have the same name.</exception>
     /// <exception cref="InvalidOperationException">This is <see cref="Default"/>, which follows the system.</exception>
     public void Update(IEnumerable<MdnsNetworkCard> cards)
     {

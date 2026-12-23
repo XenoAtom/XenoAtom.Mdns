@@ -16,7 +16,7 @@ public sealed class MdnsBrowserOptions
     /// Gets the longest time between two questions of <see cref="MdnsBrowser.WatchAsync"/>, from 1 second to 1 hour. The default is 10 seconds. A service that comes or changes is seen after this time at the latest.
     /// </summary>
     /// <remarks>
-    /// <para>One that goes stays in the list for about 6 seconds more: it is asked for five times again before it is removed, because an answer can be lost.</para>
+    /// <para>One that goes is removed about 6 seconds after the next question, so after this time and 6 seconds at the latest: it is asked for five times again, because an answer can be lost.</para>
     /// <para>A program that watches for days without a person who looks at it should use some minutes, to keep the network quiet.</para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The time is shorter or longer.</exception>
