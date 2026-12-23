@@ -76,7 +76,7 @@ internal sealed class Claim
     {
         do
         {
-            // After some attempts it is likely that many machines have the same name. Larger steps find a free one faster (RFC 6762, section 9).
+            // After some attempts it is likely that many machines have the same name. Larger steps find a free one faster, and the pauses become long after many conflicts.
             _number += _number < 5 ? 1 : random.Next(1, 2 * _number);
             if (_number > MaxNumber) _number = random.Next(2, MaxNumber);
             _label = AddNumber(WantedLabel, _number, Service is null);
@@ -87,7 +87,7 @@ internal sealed class Claim
 
     internal static string AddNumber(string label, int number, bool isMachine)
     {
-        if (!isMachine && label.EndsWith(')') && label.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var start
+        if (label.EndsWith(')') && label.LastIndexOf(" (", StringComparison.Ordinal) is > 0 and var start
             && int.TryParse(label.AsSpan(start + 2, label.Length - start - 3), NumberStyles.None, CultureInfo.InvariantCulture, out var old) && old < 1_000_000)
         {
             // The program has kept the name of its last start. It becomes "lab-pc (3)", and not "lab-pc (2) (2)".

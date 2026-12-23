@@ -39,7 +39,6 @@ internal abstract class CardLink(IMdnsSystem system, MdnsNetworkCard card, bool 
     /// <summary>Gets whether a source is in the network of this card, so that an answer to it stays there.</summary>
     internal bool IsOnLink(Peer source)
     {
-        if (source.IsIPv4 != IsIPv4) return false;
         if (!IsIPv4 && source.IsLinkLocal) return true;
         foreach (var address in Card.CardAddresses)
         {
