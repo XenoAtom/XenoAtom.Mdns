@@ -135,15 +135,26 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     /// <param name="isSameNetwork">Whether an old address is still there. Otherwise the card can be in another network, where others can have our names.</param>
     internal void ChangeAddresses(MdnsNetworkCard card, long now, bool isSameSocket, bool isSameNetwork)
     {
+        _keepsNames = isSameNetwork && (IsOpen || _keepsNames); // A card that did not work yet has no names.
         if (!isSameSocket) Change(card);
         else SetCard(card);
-        _keepsNames = isSameNetwork;
         if (Machine is not { } machine) return;
+        var old = machine.Unique;
         foreach (var set in machine.All) Withdraw(set, now);
         CreateRecords(machine);
         _namesChanged = true;
-        if (!isSameNetwork) Restart(now);
-        else if (machine.IsOwned) AnnounceMachine(machine, now);
+        EndGoodbyes(goodbye => goodbye.Name.Equals(machine.Name) && goodbye.Sets.Any(set => machine.Find(set.Type) is not null)); // They are back.
+        if (!isSameNetwork)
+        {
+            Restart(now);
+            return;
+        }
+        // New addresses replace the old ones of their kind. When there is none of this kind any more, the others have to forget the old ones.
+        foreach (var set in old)
+        {
+            if (machine.Find(set.Type) is null) SayGoodbye(machine, [set], now);
+        }
+        if (machine.IsOwned) AnnounceMachine(machine, now);
     }
 
     /// <summary>Begins again with all names: the card was away, or was connected to another network.</summary>
@@ -178,7 +189,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     internal void Finish()
     {
         Close();
-        EndGoodbyes();
+        EndGoodbyes(static _ => true);
     }
 
     // ---- Time
@@ -221,7 +232,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     {
         foreach (var claim in _claims) SetWaiting(claim, RecordSet.Never);
         _pending.Clear();
-        EndGoodbyes();
+        EndGoodbyes(static _ => true);
         _keepsNames = false;
     }
 
@@ -269,7 +280,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         claim.LostProbes = 0;
         claim.Next = RecordSet.Never;
         _namesChanged = true;
-        EndGoodbyes(claim.Name); // The program has added the same service again.
+        EndGoodbyes(goodbye => goodbye.Name.Equals(claim.Name)); // The program has added the same service again.
         if (claim.IsMachine)
         {
             AnnounceMachine(claim, now);
@@ -360,9 +371,16 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     {
         foreach (var set in claim.All) Withdraw(set, now);
         if (claim.IsAnnounced) core.OnStatusChanged();
-        if (!saysGoodbye || !claim.IsAnnounced || !IsOpen) return;
+        if (saysGoodbye && IsOpen) SayGoodbye(claim, [.. claim.All], now);
+        else EndGoodbyes(goodbye => goodbye.Name.Equals(claim.Name));
+    }
+
+    /// <summary>Plans that the others forget records.</summary>
+    private void SayGoodbye(CardClaim claim, RecordSet[] sets, long now)
+    {
+        if (!claim.IsAnnounced) return;
         core.OnGoodbyePlanned(claim.Claim);
-        var goodbye = new Goodbye(claim) { Count = IsClosing ? 1 : 2 };
+        var goodbye = new Goodbye(claim, sets) { Count = IsClosing ? 1 : 2 };
         // Each record goes to the group only once per second, and the goodbye must not be faster than what was sent before.
         goodbye.Due = Math.Max(now, goodbye.LastMulticast + Second);
         _goodbyes.Add(goodbye);
@@ -414,14 +432,13 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         _goodbyes.RemoveAll(static goodbye => goodbye.Count == 0);
     }
 
-    /// <summary>Gives up the goodbyes that are not sent yet.</summary>
-    /// <param name="name">The name, or <see langword="null"/> for all.</param>
-    private void EndGoodbyes(DnsName? name = null)
+    /// <summary>Gives up goodbyes that are not sent yet.</summary>
+    private void EndGoodbyes(Predicate<Goodbye> condition)
     {
         for (var i = _goodbyes.Count - 1; i >= 0; i--)
         {
             var goodbye = _goodbyes[i];
-            if (name is not null && !goodbye.Name.Equals(name)) continue;
+            if (!condition(goodbye)) continue;
             _goodbyes.RemoveAt(i);
             core.OnGoodbye(goodbye);
         }
@@ -1021,14 +1038,14 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
 }
 
 /// <summary>Records that the others have to forget.</summary>
-internal sealed class Goodbye(CardClaim claim)
+internal sealed class Goodbye(CardClaim claim, RecordSet[] sets)
 {
     internal Claim Claim => claim.Claim;
 
     /// <summary>Gets the name that is given back. The claim can have another one now.</summary>
     internal DnsName Name => claim.Name;
 
-    internal RecordSet[] Sets { get; } = [.. claim.All];
+    internal RecordSet[] Sets => sets;
 
     internal long LastMulticast => Sets.Max(static set => set.LastMulticast);
 

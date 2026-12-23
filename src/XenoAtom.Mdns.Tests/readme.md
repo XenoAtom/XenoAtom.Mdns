@@ -97,7 +97,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 8.3 | All records are announced at least twice, one second apart. | `Start_asks_three_times_and_announces_three_times`, `Service_that_is_added_later_is_asked_for_alone` |
 | 8.3 | No announcement without a reason, and never regularly. | `Nothing_happens_when_nobody_asks`, `Same_cards_change_nothing` |
 | 8.4 | New data is announced again. | `New_text_is_announced_without_a_question`, `New_address_is_announced_and_the_name_stays` |
-| 8.4 | Old data of shared records gets a goodbye, that of our own ones does not. | `Removed_service_says_goodbye_twice`, `Old_text_is_not_sent_any_more` |
+| 8.4 | Old data of shared records gets a goodbye, that of our own ones does not. | `Removed_service_says_goodbye_twice`, `Old_text_is_not_sent_any_more`. When no new data replaces it, it gets a goodbye too: `Last_address_of_a_kind_is_taken_back` |
 | 8.4 | At most ten changes in a minute. | `Text_that_changes_often_is_announced_ten_times_in_a_minute` |
 | 9 | A conflict that is seen later: we ask again, and one of both gets another name. | `Other_data_for_our_name_is_a_conflict`, `Two_networks_are_connected_and_both_have_the_name`, `Two_networks_are_connected_and_only_simple_clients_ask`, `Hundred_machines_in_a_bad_network_get_names_of_their_own` |
 | 10 | 120 seconds for records with the name of a machine, 75 minutes for the others. | `WireInspector` |

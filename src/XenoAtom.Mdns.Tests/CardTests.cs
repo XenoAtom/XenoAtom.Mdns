@@ -100,6 +100,35 @@ public class CardTests
     }
 
     [TestMethod]
+    public void Last_address_of_a_kind_is_taken_back()
+    {
+        // The record that says which types there are is not enough: Avahi 0.8 gives the old address to its programs until its lifetime ends.
+        const string goodbye = "Answer melody.local A 0 192.0.2.1";
+        var machine = _network.CreateMachine("192.0.2.1/24", "fe80::1/64");
+        var (_, announcement) = machine.Announce("melody");
+        _network.Advance(10);
+        _network.Take();
+
+        machine.Plug("eth0", _network.Cable, "fe80::1/64");
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        var messages = _network.Take().Where(static message => !message.Source.IsIPv4).Select(static message => Records(message.Bytes)).ToArray();
+        Assert.AreEqual(2, messages.Count(static records => records.Contains(goodbye)), "One of them can be lost");
+        Assert.IsFalse(messages.Any(static records => records.Contains("Answer melody.local Aaaa 0 fe80::1")));
+
+        // It comes back, and goes, and comes back before the others were told twice. They must not forget it after that.
+        machine.Plug("eth0", _network.Cable, "192.0.2.1/24", "fe80::1/64");
+        _network.Advance(10);
+        machine.Plug("eth0", _network.Cable, "fe80::1/64");
+        _network.Advance(0.5);
+        machine.Plug("eth0", _network.Cable, "192.0.2.1/24", "fe80::1/64");
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        var last = _network.Take().Where(static message => !message.Source.IsIPv4).SelectMany(static message => Records(message.Bytes)).Last(static record => record.StartsWith("Answer melody.local A ", StringComparison.Ordinal));
+        Assert.AreEqual("Answer melody.local A 120 192.0.2.1", last);
+    }
+
+    [TestMethod]
     public void Card_in_another_network_asks_again()
     {
         var machine = _network.CreateMachine("192.0.2.1/24");
@@ -211,6 +240,24 @@ public class CardTests
     }
 
     [TestMethod]
+    [DataRow("fe80::1/64", DisplayName = "Of the other kind")]
+    [DataRow("192.0.2.77/24", DisplayName = "Of the same kind")]
+    public void Card_that_does_not_work_yet_can_get_another_address(string address)
+    {
+        // As on Linux, which checks an IPv6 address for a second or two before it can be used.
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.OpenErrors["eth0"] = SocketError.AddressNotAvailable;
+        var (_, announcement) = machine.Announce("melody");
+        _network.Advance(0.5);
+        machine.Plug("eth0", _network.Cable, "192.0.2.1/24", address);
+        _network.Advance(0.1);
+        machine.OpenErrors.Clear();
+        _network.Advance(10);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.IsTrue(_network.Take().Any(static message => message.Source.IsIPv4), "It was silent for ever with IPv4");
+    }
+
+    [TestMethod]
     public void Card_that_does_not_work_does_not_disturb_the_others()
     {
         var other = _network.CreateCable();
@@ -235,7 +282,12 @@ public class CardTests
         Assert.IsFalse(announcement.IsAnnounced);
         Assert.StartsWith("The network card eth0 cannot be used with IPv4: ", responder.Problem);
         Assert.AreEqual(0, machine.OpenSockets);
-        _network.Advance(10);
+        for (var i = 0; i < 200; i++)
+        {
+            // Linux opens a socket for an IPv6 address that it still checks, and refuses to send from it. The problem must not come and go then.
+            _network.Advance(0.05);
+            Assert.IsNotNull(responder.Problem);
+        }
         Assert.IsFalse(announcement.IsAnnounced);
         machine.SendErrors.Clear();
         _network.Take();

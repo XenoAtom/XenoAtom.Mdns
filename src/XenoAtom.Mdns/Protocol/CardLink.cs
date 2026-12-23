@@ -65,7 +65,6 @@ internal abstract class CardLink(IMdnsSystem system, MdnsNetworkCard card, bool 
         try
         {
             _socket = system.Open(Card, IsIPv4, isResponder, OnMessage);
-            Problem = null;
             RetryTime = long.MaxValue;
             return true;
         }
@@ -87,6 +86,7 @@ internal abstract class CardLink(IMdnsSystem system, MdnsNetworkCard card, bool 
         var error = _socket.Send(message, null);
         if (error == SocketError.Success)
         {
+            Problem = null; // Not before: Linux also opens a socket for an address that it still checks and cannot send from.
             _retryDelay = s_firstRetry;
             return true;
         }

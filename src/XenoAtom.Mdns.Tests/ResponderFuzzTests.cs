@@ -108,16 +108,48 @@ public class ResponderFuzzTests
             network.Advance(random.Next(3) switch { 0 => 0, 1 => random.NextDouble() * 0.05, _ => random.NextDouble() * 0.5 });
         }
 
-        // When all is well again, each one has a name of its own and answers.
+        // When nothing is lost any more, each card answers, with each version of IP.
         network.Cable.Loss = network.Cable.Copies = 0;
         network.Cable.MaxDelay = TimeSpan.Zero;
-        foreach (var (machine, responder, announcements) in all)
+        foreach (var (machine, responder, _) in all)
         {
             machine.OpenErrors.Clear();
             machine.SendErrors.Clear();
+            responder.Start();
+        }
+        network.Advance(120);
+        network.IsRecording = true;
+        for (var i = 0; i < 4; i++)
+        {
+            network.Take();
+            foreach (var cable in new[] { network.Cable, other })
+            {
+                foreach (var source in new[] { "192.0.2.200", "fe80::200" })
+                {
+                    cable.Send(new WireMessage(network.Time.Now, cable, null, Peer.Create(IPAddress.Parse(source), Peer.MdnsPort), null, Ask([.. all.Select(static entry => (entry.Responder.HostName, DnsType.Any))])));
+                }
+            }
+            network.Advance(30);
+        }
+        var answers = network.Take().Where(static message => message.Socket is not null && Records(message.Bytes).Any(static record => record.StartsWith("Answer", StringComparison.Ordinal))).ToArray();
+        foreach (var (machine, _, _) in all)
+        {
+            foreach (var card in machine.Network.Cards)
+            {
+                foreach (var isIPv4 in new[] { true, false })
+                {
+                    if (!card.HasAddress(isIPv4)) continue;
+                    Assert.IsTrue(answers.Any(message => message.Socket!.Machine == machine && message.Socket.CardName == card.Name && message.Source.IsIPv4 == isIPv4), $"{card.Name} is silent with {(isIPv4 ? "IPv4" : "IPv6")}");
+                }
+            }
+        }
+        network.IsRecording = false;
+
+        // In one network, each one has a name of its own.
+        foreach (var (machine, _, _) in all)
+        {
             machine.Unplug("eth1");
             machine.Plug("eth0", network.Cable, $"192.0.2.{10 + all.FindIndex(entry => entry.Machine == machine)}/24");
-            responder.Start();
         }
         network.Advance(120);
         // Two can have the same name after a loss. The next traffic shows it.
