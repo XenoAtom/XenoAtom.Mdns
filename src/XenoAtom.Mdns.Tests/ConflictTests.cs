@@ -135,6 +135,25 @@ public class ConflictTests
     }
 
     [TestMethod]
+    [DataRow("192.0.2.5 192.0.2.6", false)]
+    [DataRow("192.0.2.5 192.0.2.8", true)]
+    [DataRow("192.0.2.5 192.0.2.7 192.0.2.8", true)]
+    [DataRow("192.0.2.5 192.0.2.7", false, DisplayName = "It is another card of this machine")]
+    [DataRow("192.0.2.7", false, DisplayName = "The same with a part of the addresses")]
+    public void Address_of_ours_in_the_question_of_another_machine_counts_too(string other, bool waits)
+    {
+        // Both sides compare the same records, or both of them could win.
+        var network = new TestNetwork();
+        network.CreateMachine("192.0.2.5/24", "192.0.2.7/24").Announce("melody");
+        network.Advance(0.3);
+        network.Take();
+        network.Send("192.0.2.5", 5353, Ask([("melody", DnsType.Any)], wanted: [.. other.Split(' ').Select(static address => A("melody", address))]));
+        network.Advance(0.9);
+        // One that has lost says nothing about the name for a second.
+        Assert.AreEqual(waits, !network.Take().Any(static message => message.Socket is not null && Records(message.Bytes).Any(static record => record.Contains(" melody.local A ", StringComparison.Ordinal))));
+    }
+
+    [TestMethod]
     public void Records_are_compared_as_in_the_standard()
     {
         // The example of the standard

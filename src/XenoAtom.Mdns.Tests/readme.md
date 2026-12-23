@@ -104,7 +104,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 8.1 | Any record with this name is a conflict. The one who has it keeps it, and we take another one. | `Any_record_with_the_name_is_a_conflict`, `Name_that_is_taken_becomes_the_next_one` |
 | 8.1 | After fifteen conflicts in ten seconds, at least five seconds between two attempts. | `After_many_conflicts_the_questions_become_rare`, `One_who_claims_every_name_does_not_stop_us` |
 | 8.1 | No question when the name cannot be in use, or for a proxy. | We never know that, and are no proxy. |
-| 8.2 | Two machines ask at the same moment: the records are compared without compressed names, and one of them wins. | `Records_are_compared_as_in_the_standard`, `One_of_two_questions_wins`, `Two_machines_that_start_at_the_same_moment_get_two_names` |
+| 8.2 | Two machines ask at the same moment: the records are compared without compressed names, and one of them wins. | `Records_are_compared_as_in_the_standard`, `One_of_two_questions_wins`, `Address_of_ours_in_the_question_of_another_machine_counts_too`, `Two_machines_that_start_at_the_same_moment_get_two_names` |
 | 8.3 | All records are announced at least twice, one second apart. | `Start_asks_three_times_and_announces_three_times`, `Service_that_is_added_later_is_asked_for_alone` |
 | 8.3 | No announcement without a reason, and never regularly. | `Nothing_happens_when_nobody_asks`, `Same_cards_change_nothing` |
 | 8.4 | New data is announced again. | `New_text_is_announced_without_a_question`, `New_address_is_announced_and_the_name_stays` |

@@ -681,20 +681,22 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         foreach (var record in message.Records)
         {
             if (record.Section != DnsSection.Authority || !TryFindName(record.Name, out var entry) || entry.Claim is not { State: ClaimState.Probing } claim) continue;
-            if (claim.IsMachine && core.HasAddress(record)) continue; // Another card of this machine asks in the same network.
             if (!_conflicts.Contains(claim))
             {
                 _conflicts.Add(claim);
                 entry.OtherRecords.Clear();
+                entry.IsOtherMachine = false;
             }
             entry.OtherRecords.Add((record.Class, record.ToRecord()));
+            // When all addresses are ours, it is another card of this machine in the same network.
+            entry.IsOtherMachine |= !claim.IsMachine || !core.HasAddress(record);
         }
         var isChanged = false;
         foreach (var claim in _conflicts)
         {
-            var others = _names[claim.Name].OtherRecords;
-            var hasLost = ProbeOrder.CompareAll(claim.ProbeRecords, others) < 0;
-            others.Clear();
+            var entry = _names[claim.Name];
+            var hasLost = entry.IsOtherMachine && ProbeOrder.CompareAll(claim.ProbeRecords, entry.OtherRecords) < 0;
+            entry.OtherRecords.Clear();
             if (!hasLost) continue;
             isChanged = true;
             if (++claim.LostProbes > MaxLostProbes) core.OnConflict(this, claim, now);
@@ -1008,6 +1010,9 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
 
         /// <summary>What another machine wants to have under this name.</summary>
         internal List<(ushort Class, DnsRecord Record)> OtherRecords { get; } = [];
+
+        /// <summary>Whether <see cref="OtherRecords"/> are really those of another machine.</summary>
+        internal bool IsOtherMachine { get; set; }
     }
 
     private struct Answer
