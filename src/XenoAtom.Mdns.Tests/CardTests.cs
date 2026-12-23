@@ -65,14 +65,14 @@ public class CardTests
         _network.Advance(3600);
         Assert.IsInRange(59, 61, cards.Calls);
 
-        cards.IsRefused = false;
+        cards.IsRefused = cards.IsWatchRefused = false;
         _network.Advance(70);
         Assert.IsTrue(announcement.IsAnnounced);
         Assert.IsNull(responder.Problem);
 
         // For a moment, the system has no answer. This is no reason to leave.
         cards.IsRefused = true;
-        cards.Changed?.Invoke();
+        cards.Changed!();
         _network.Advance(70);
         Assert.IsNotNull(responder.Problem);
         Assert.IsTrue(announcement.IsAnnounced);
@@ -84,11 +84,45 @@ public class CardTests
         Assert.AreEqual(0, _network.Time.ActiveTimers);
     }
 
+    [TestMethod]
+    public async Task Cards_are_looked_at_every_minute_when_the_system_does_not_tell_changes()
+    {
+        var machine = _network.CreateMachine();
+        var cards = new SandboxCards(machine) { IsRefused = false, IsWatchRefused = true };
+        var responder = new MdnsResponder(new MdnsResponderOptions { HostName = "melody", Network = new MdnsNetwork(machine, cards) });
+        var announcement = responder.Add(new MdnsService("lab-pc", "_melody._tcp", 7700));
+        responder.Start();
+        _network.Advance(1000);
+        Assert.IsFalse(announcement.IsAnnounced);
+        machine.Plug("eth0", _network.Cable, "192.0.2.1/24");
+        _network.Advance(61);
+        Assert.IsTrue(announcement.IsAnnounced);
+        Assert.IsNull(responder.Problem);
+
+        var closing = responder.DisposeAsync().AsTask();
+        _network.Advance(1);
+        await closing.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.AreEqual(0, _network.Time.ActiveTimers);
+    }
+
+    [TestMethod]
+    public async Task Search_ends_well_when_the_system_has_no_answer_for_a_moment()
+    {
+        _network.CreateMachine("192.0.2.1/24").Announce("melody");
+        _network.Advance(10);
+        var machine = _network.CreateMachine("192.0.2.2/24");
+        var cards = new SandboxCards(machine) { IsRefused = false };
+        var search = new MdnsBrowser(new MdnsBrowserOptions { Network = new MdnsNetwork(machine, cards) }).FindAsync("_melody._tcp", TimeSpan.FromSeconds(1));
+        cards.IsRefused = true;
+        cards.Changed!();
+        Assert.HasCount(1, await _network.Time.FinishAsync(search, 1));
+    }
+
     private sealed class SandboxCards(TestMachine machine) : ISystemCards
     {
         internal bool IsRefused { get; set; } = true;
 
-        internal bool IsWatchRefused { get; init; }
+        internal bool IsWatchRefused { get; set; }
 
         internal int Calls { get; set; }
 
@@ -103,7 +137,7 @@ public class CardTests
         public void Start(Action changed)
         {
             Assert.IsNull(Changed);
-            Changed = IsWatchRefused && IsRefused ? throw new NetworkInformationException(1) : changed;
+            Changed = IsWatchRefused ? throw new NetworkInformationException(1) : changed;
         }
 
         public void Stop() => Changed = Changed is null ? throw new InvalidOperationException() : null;
