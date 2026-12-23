@@ -53,7 +53,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     private readonly List<RecordSet> _withdrawn = []; // Only those that the group got in the last second
     private readonly UnicastLimiter _limiter = new();
     private bool _namesChanged;
-    private bool _keepsNames;
+    private bool _keepsNames; // Only until the new socket is open, which happens at once
 
     // Lists that are used again for each message
     private readonly List<RecordSet> _found = [];
@@ -88,12 +88,11 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     /// <summary>Removes a name.</summary>
     /// <param name="claim">What has the name.</param>
     /// <param name="now">The time.</param>
-    /// <param name="saysGoodbye">Whether the others are told. When another machine has the name, a goodbye would remove the records of that one.</param>
-    internal void Remove(Claim claim, long now, bool saysGoodbye)
+    internal void Remove(Claim claim, long now)
     {
         var index = _claims.FindIndex(other => other.Claim == claim);
         if (index < 0) return;
-        Withdraw(_claims[index], now, saysGoodbye);
+        Withdraw(_claims[index], now, saysGoodbye: true);
         _claims.RemoveAt(index);
         _namesChanged = true;
         RemoveUnusedTypePointers(now);
@@ -135,7 +134,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     /// <param name="isSameNetwork">Whether an old address is still there. Otherwise the card can be in another network, where others can have our names.</param>
     internal void ChangeAddresses(MdnsNetworkCard card, long now, bool isSameSocket, bool isSameNetwork)
     {
-        _keepsNames = isSameNetwork && (IsOpen || _keepsNames); // A card that did not work yet has no names.
+        _keepsNames = !isSameSocket && isSameNetwork && IsOpen; // A card that did not work yet has no names.
         if (!isSameSocket) Change(card);
         else SetCard(card);
         if (Machine is not { } machine) return;
@@ -144,11 +143,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         CreateRecords(machine);
         _namesChanged = true;
         EndGoodbyes(goodbye => goodbye.Name.Equals(machine.Name) && goodbye.Sets.Any(set => machine.Find(set.Type) is not null)); // They are back.
-        if (!isSameNetwork)
-        {
-            Restart(now);
-            return;
-        }
+        if (!isSameNetwork) return; // All names are asked for again when the new socket is open.
         // New addresses replace the old ones of their kind. When there is none of this kind any more, the others have to forget the old ones.
         foreach (var set in old)
         {
@@ -185,7 +180,6 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     internal void Reopen(MdnsNetworkCard card)
     {
         IsClosing = false;
-        _keepsNames = false;
         Change(card); // The system can have forgotten that the old socket listens to the group.
     }
 
@@ -237,7 +231,6 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         foreach (var claim in _claims) SetWaiting(claim, RecordSet.Never);
         _pending.Clear();
         EndGoodbyes(static _ => true);
-        _keepsNames = false;
     }
 
     /// <summary>Gets when the first question is sent. Many machines can start at the same moment, for example when the power comes back.</summary>
@@ -576,7 +569,6 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         {
             if (left-- == 0) break;
             if (question.Class is DnsClass.Internet or DnsClass.Any && TryFindName(question.Name, out var entry)) isOnlyOurs &= Find(entry, question, stamp);
-            else isOnlyOurs = false;
         }
 
         // What the asker knows
@@ -638,7 +630,6 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     /// <returns>Whether only this machine can answer.</returns>
     private bool Find(NameEntry entry, DnsQuestion question, long stamp)
     {
-        if (entry.Claim is { IsOwned: false }) return false;
         var isFound = false;
         foreach (var set in entry.Claim is { } claim ? claim.Unique : CollectionsMarshal.AsSpan(entry.Pointers))
         {
@@ -861,7 +852,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
                 for (var j = pending.Answers.Count - 1; j >= 0; j--)
                 {
                     var answer = pending.Answers[j];
-                    if (answer.WantsUnicast && IsOnLink(pending.Source) && IsRecent(answer.Set, now)) continue;
+                    if (answer.WantsUnicast && IsRecent(answer.Set, now)) continue;
                     Schedule(answer.Set, now, now);
                     pending.Answers.RemoveAt(j);
                 }

@@ -139,7 +139,7 @@ internal sealed class ResponderCore
         {
             if (!_services.Remove(claim)) return claim.Removed.Task;
             var now = Now;
-            foreach (var link in _links) link.Remove(claim, now, saysGoodbye: true);
+            foreach (var link in _links) link.Remove(claim, now);
             End(claim);
             Update(now);
             return claim.Removed.Task;
@@ -432,7 +432,7 @@ internal sealed class ResponderCore
         var claim = cardClaim.Claim;
         CountConflict(now);
         claim.ConflictTime ??= now;
-        claim.Rename(Random, name => _services.Exists(other => other != claim && (other.Name.Equals(name) || other.WantedName.Equals(name))));
+        claim.Rename(Random, name => _services.Exists(other => other != claim && other.Name.Equals(name)));
         claim.IsRenamed = true;
         _isStatusChanged = true;
         // The name is the same on all cards.

@@ -27,7 +27,7 @@ internal sealed class SentMessages
     {
         foreach (var (buffer, length, link) in _messages)
         {
-            if (length == message.Length && message.SequenceEqual(buffer.AsSpan(0, length))) return link;
+            if (message.SequenceEqual(buffer.AsSpan(0, length))) return link;
         }
         return null;
     }
