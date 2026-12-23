@@ -10,6 +10,8 @@
   <ItemGroup>
     <PackageReference Include="MSTest" />
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+    <!-- A test reads its table of the rules. -->
+    <None Update="readme.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
