@@ -11,8 +11,10 @@ namespace XenoAtom.Mdns.Tests;
 /// </summary>
 internal static class Fuzz
 {
-    /// <summary>The long run leaves the other processors to those who work on the computer.</summary>
     private const int MaxProcessors = 4;
+
+    /// <summary>All random tests share these processors. The long run leaves the others to those who work on the computer.</summary>
+    private static readonly SemaphoreSlim s_processors = new(MaxProcessors);
 
     private static readonly string? s_minutes = Environment.GetEnvironmentVariable("MDNS_FUZZ_MINUTES");
     private static readonly string? s_seed = Environment.GetEnvironmentVariable("MDNS_FUZZ_SEED");
@@ -36,6 +38,7 @@ internal static class Fuzz
             {
                 var seed = Interlocked.Increment(ref next);
                 if (seed >= first + count) return;
+                s_processors.Wait();
                 try
                 {
                     Interlocked.Add(ref inputs, run(new Random(seed)));
@@ -45,6 +48,10 @@ internal static class Fuzz
                 {
                     state.Stop();
                     throw new AssertFailedException($"Failed with MDNS_FUZZ_SEED={seed}: {exception.Message}", exception);
+                }
+                finally
+                {
+                    s_processors.Release();
                 }
             }
         });
