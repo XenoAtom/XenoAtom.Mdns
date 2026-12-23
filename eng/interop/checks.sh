@@ -132,6 +132,15 @@ expect_log "We follow its type" '^list: Büro 2.1 打印机\.$' watch
 stop $PUBLISH
 expect_log "We see that it is gone" '^list: \.$' watch
 stop $WATCH
+start ours peer announce printer other $TYPE 7700
+OURS=$LAST
+expect_log "We announce another machine" "^announced 'other' on 'printer'" ours
+start publish there avahi-publish -s -H printer.local "on a printer" $TYPE 1235
+PUBLISH=$LAST
+expect_log "Avahi announces a service on it" 'Established' publish
+expect "We find it there" "^'on a printer' printer.local 1235 192.0.2.1," peer find $TYPE 1
+stop $PUBLISH
+stop $OURS
 
 # ---- Both want the same name
 
