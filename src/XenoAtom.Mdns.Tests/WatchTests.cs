@@ -137,6 +137,31 @@ public class WatchTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "Windows 11 answers directly only when the question wants it, and then with the number 0")]
+    [DataRow(false, DisplayName = "A very simple device does not know the bit that wants it")]
+    public async Task Machine_that_knows_only_one_kind_of_question_is_found(bool isWindows)
+    {
+        _network.Sent += message =>
+        {
+            if (message.Socket is not { IsResponder: false } || !DnsMessage.TryRead(message.Bytes, out var question)) return;
+            List<DnsRecord> records = [];
+            foreach (var asked in question.Questions)
+            {
+                if (asked.WantsUnicast != isWindows) continue;
+                if (asked.Type == DnsType.Ptr) records.Add(Ptr(Type, $"lab-pc.{Type}"));
+                if (asked.Type is DnsType.Ptr or DnsType.Srv) records.AddRange(Srv($"lab-pc.{Type}", "x", 80), Txt($"lab-pc.{Type}"));
+                if (asked.Type == DnsType.A) records.Add(A("x", "192.0.2.9"));
+            }
+            if (records.Count > 0) _network.Send("192.0.2.9", 5353, isWindows ? Answer([.. records]) : Answer(question.Id, [(Type, DnsType.Ptr)], [.. records]), "192.0.2.50", message.Source.Port);
+        };
+        var seconds = isWindows ? 1 : 3;
+        Assert.HasCount(1, await _network.Time.FinishAsync(Pc.CreateBrowser().FindAsync(Type, TimeSpan.FromSeconds(seconds)), seconds));
+        Assert.IsNotNull(await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("lab-pc", Type, TimeSpan.FromSeconds(seconds)), seconds));
+        using var watch = Watch();
+        Assert.AreEqual("lab-pc", string.Join(" | ", Follow(watch, 600).Select(static entry => entry.List)));
+    }
+
+    [TestMethod]
     public void Part_that_never_comes_is_asked_for_four_times_in_a_round()
     {
         Respond(static question => question.Type switch { DnsType.Ptr => [Ptr(Type, $"lab-pc.{Type}")], DnsType.Srv => [Srv($"lab-pc.{Type}", "x", 80)], DnsType.Txt => [Txt($"lab-pc.{Type}")], _ => [] });
@@ -491,7 +516,10 @@ public class WatchTests
         {
             if (message.Socket is not { IsResponder: false } || !DnsMessage.TryRead(message.Bytes, out var question)) return;
             List<DnsRecord> records = [];
-            foreach (var asked in question.Questions) records.AddRange(answer((asked.Name.ToString(), asked.Type)));
+            foreach (var asked in question.Questions)
+            {
+                if (!asked.WantsUnicast) records.AddRange(answer((asked.Name.ToString(), asked.Type))); // Each question is there twice.
+            }
             if (records.Count == 0) return;
             var bytes = Answer(question.Id, [(Type, DnsType.Ptr)], [.. records]);
             _network.Time.Plan(TimeSpan.FromSeconds(delay), () => _network.Send("192.0.2.9", 5353, bytes, "192.0.2.50", message.Source.Port));

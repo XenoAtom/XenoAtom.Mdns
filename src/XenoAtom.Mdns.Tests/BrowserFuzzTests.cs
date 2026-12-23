@@ -87,6 +87,7 @@ public class BrowserFuzzTests
                 default:
                     if (questions.Count == 0) break;
                     var (target, id) = questions[random.Next(questions.Count)];
+                    if (random.Next(4) == 0) id = 0;
                     var source = target.IsIPv4 ? new IPAddress([192, 0, 2, (byte)random.Next(1, 6)]) : IPAddress.Parse($"fe80::{random.Next(1, 6)}");
                     var message = generator.Next();
                     if (message.Length > 12 && random.Next(10) != 0)

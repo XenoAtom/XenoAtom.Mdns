@@ -54,12 +54,12 @@ public class BrowserTests
     }
 
     [TestMethod]
-    public async Task Service_is_found_by_its_name_at_once()
+    public async Task Service_is_found_by_its_name()
     {
         _network.CreateMachine("192.0.2.1/24").Announce("melody", text: new MdnsTextEntry("key", "1f"));
         _network.Advance(10);
-        // Only one machine can answer, so it does not wait.
-        var pc = await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("LAB-PC", Type, TimeSpan.FromSeconds(3)), 0);
+        // RFC 6762, section 6.3: an answer to more than one question waits for up to 120 ms.
+        var pc = await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("LAB-PC", Type, TimeSpan.FromSeconds(3)), 0.12);
         Assert.AreEqual("lab-pc", pc!.Name);
         Assert.AreEqual("1f", pc.GetText("KEY"));
         Assert.AreEqual(0, Pc.OpenSockets);
@@ -73,7 +73,7 @@ public class BrowserTests
         _network.Take();
         Assert.IsNull(await _network.Time.FinishAsync(Pc.CreateBrowser().ResolveAsync("other", Type, TimeSpan.FromSeconds(3)), 3));
         var messages = _network.Take();
-        Assert.HasCount(12, messages, "For the port and for the text, with IPv4 and with IPv6");
+        Assert.HasCount(6, messages, "With IPv4 and with IPv6");
         CollectionAssert.AreEqual((double[])[0, 1, 2], messages.Select(message => (message.Time - messages[0].Time).TotalSeconds).Distinct().ToArray());
     }
 
@@ -158,14 +158,13 @@ public class BrowserTests
     [DataRow("192.0.2.9", 5000, 0, DisplayName = "Another port than the one of mDNS")]
     [DataRow("198.51.100.1", 5353, 0, DisplayName = "Another network")]
     [DataRow("192.0.2.9", 5353, 1, DisplayName = "Another number than the one of the question")]
-    [DataRow("192.0.2.9", 5353, -1, DisplayName = "The number 0, which answers to the group have")]
     [DataRow("192.0.2.9", 5353, 0, 0, DisplayName = "It is a question itself")]
     public async Task Other_answers_do_not_count(string source, int port, int idOffset, int flags = 0x84)
     {
         _network.Sent += message =>
         {
             if (message.Socket is not { IsResponder: false } || !message.Source.IsIPv4) return;
-            var id = (ushort)(idOffset < 0 ? 0 : ((message.Bytes[0] << 8) | message.Bytes[1]) + idOffset);
+            var id = (ushort)(((message.Bytes[0] << 8) | message.Bytes[1]) + idOffset);
             var answer = Answer(id, [(Type, DnsType.Ptr)], Ptr(Type, Service), Srv(Service, "other", 80), Txt(Service), A("other", "192.0.2.9"));
             answer[2] = (byte)flags;
             _network.Cable.Send(new WireMessage(_network.Time.Now, _network.Cable, null, Peer.Create(IPAddress.Parse(source), port), message.Source, answer));
@@ -174,18 +173,20 @@ public class BrowserTests
     }
 
     [TestMethod]
-    [DataRow(4.75, true)]
-    [DataRow(5.25, false)]
-    public async Task Late_answer_does_not_count(double delay, bool isFound)
+    [DataRow(4.75, false, true)]
+    [DataRow(5.25, false, false)]
+    [DataRow(12.75, true, true, DisplayName = "The number 0 belongs to the last question, which was after 8 seconds")]
+    [DataRow(13.25, true, false, DisplayName = "The number 0 belongs to no question any more")]
+    public async Task Late_answer_does_not_count(double delay, bool isNumber0, bool isFound)
     {
         // RFC 6762, section 6: only an answer to a question that was asked not long ago
-        var finding = Pc.CreateBrowser().FindAsync(Type, TimeSpan.FromSeconds(7));
+        var finding = Pc.CreateBrowser().FindAsync(Type, TimeSpan.FromSeconds(15));
         _network.Advance(0);
         var question = _network.Take().Single(static message => message.Source.IsIPv4);
         _network.Advance(delay);
-        var id = (ushort)((question.Bytes[0] << 8) | question.Bytes[1]);
+        var id = (ushort)(isNumber0 ? 0 : (question.Bytes[0] << 8) | question.Bytes[1]);
         _network.Send("192.0.2.9", 5353, Answer(id, [(Type, DnsType.Ptr)], Ptr(Type, Service), Srv(Service, "other", 80), Txt(Service), A("other", "192.0.2.9")), "192.0.2.50", question.Source.Port);
-        Assert.HasCount(isFound ? 1 : 0, await _network.Time.FinishAsync(finding, 7 - delay));
+        Assert.HasCount(isFound ? 1 : 0, await _network.Time.FinishAsync(finding, 15 - delay));
     }
 
     [TestMethod]
@@ -489,7 +490,10 @@ public class BrowserTests
         {
             if (message.Socket is not { IsResponder: false } || !message.Source.IsIPv4 || !DnsMessage.TryRead(message.Bytes, out var question)) return;
             List<DnsRecord> records = [];
-            foreach (var asked in question.Questions) records.AddRange(answer((question.Id, asked.Name.ToString(), asked.Type)));
+            foreach (var asked in question.Questions)
+            {
+                if (!asked.WantsUnicast) records.AddRange(answer((question.Id, asked.Name.ToString(), asked.Type))); // Each question is there twice.
+            }
             if (records.Count > 0) _network.Send(source, 5353, Answer(question.Id, [(Type, DnsType.Ptr)], [.. records]), message.Source.ToAddress().ToString(), message.Source.Port);
         };
     }

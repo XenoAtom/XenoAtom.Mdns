@@ -26,8 +26,8 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     /// <summary>When more services than this one are missing, one question for all of them is less.</summary>
     private const int MaxSingleQuestions = 8;
 
-    /// <summary>Our own responder answers so many questions of a simple client in one message.</summary>
-    private const int MaxQuestions = 10;
+    /// <summary>The largest number of questions in one message. Each of them is there twice, see <see cref="Ask"/>, and our own responder answers 10 of a simple client.</summary>
+    private const int MaxQuestions = 5;
 
     /// <summary>The largest number of messages with questions for services at the same moment. The rest follows after <see cref="CheckPause"/>, so that strangers with many services do not make this one flood the network.</summary>
     private const int MaxMessages = 5;
@@ -124,9 +124,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
     {
         if (core.Question.Instance is { } instance)
         {
-            // One question in each message: who has the name can answer at once (RFC 6762, section 6).
-            Ask([(instance, DnsType.Srv)], now);
-            Ask([(instance, DnsType.Txt)], now);
+            Ask([(instance, DnsType.Srv), (instance, DnsType.Txt)], now);
         }
         else
         {
@@ -134,6 +132,10 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         }
     }
 
+    /// <summary>
+    /// Sends questions. Each one is in the message twice, first without and then with the bit that wants a direct answer (RFC 6762, section 5.4):
+    /// a simple client gets one in any case (section 6.7), but Windows gives it only for the bit, which a very simple device may not know.
+    /// </summary>
     private void Ask(ReadOnlySpan<(DnsName Name, DnsType Type)> questions, long now)
     {
         while (questions.Length > 0 && IsOpen)
@@ -141,7 +143,12 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
             var id = (ushort)core.Random.Next(1, 65536);
             var writer = new DnsMessageWriter(core.Buffer, 0, id);
             var count = 0;
-            while (count < Math.Min(questions.Length, MaxQuestions) && writer.TryWriteQuestion(questions[count].Name.Bytes, questions[count].Type)) count++;
+            while (count < Math.Min(questions.Length, MaxQuestions))
+            {
+                var (name, type) = questions[count];
+                if (!writer.TryWriteQuestion(name.Bytes, type) || !writer.TryWriteQuestion(name.Bytes, type, wantsUnicast: true)) break;
+                count++;
+            }
             _questions[_questionCount++ % _questions.Length] = (id, now);
             TrySend(writer.Written, now);
             questions = questions[count..];
@@ -256,11 +263,12 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         return true;
     }
 
+    // Windows gives its direct answers the number 0, as those to the group have it. They count while any question is open.
     private bool IsOurQuestion(ushort id, long now)
     {
         foreach (var (other, time) in _questions)
         {
-            if (other == id && id != 0 && now - time <= AnswerTime) return true;
+            if (other != 0 && (other == id || id == 0) && now - time <= AnswerTime) return true;
         }
         return false;
     }
