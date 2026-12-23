@@ -73,6 +73,7 @@ public class StartTests
             network.Send("192.0.2.9", 5353, Ask("lab-pc._melody._tcp", DnsType.Srv));
             network.Send("192.0.2.9", 5353, Ask("melody-1", DnsType.A));
             network.Send("192.0.2.9", 5000, Ask("_melody._tcp", DnsType.Ptr));
+            network.Send("192.0.2.9", 5000, Ask("_services._dns-sd._udp", DnsType.Ptr));
             network.Advance(0.08);
         }
         Assert.IsTrue(network.Take().All(static message => message.Socket is null || Records(message.Bytes).All(static record => record.StartsWith("Authority", StringComparison.Ordinal))));

@@ -597,15 +597,17 @@ public class CardTests
     }
 
     [TestMethod]
-    public void Many_addresses_are_all_told()
+    [DataRow(200, 1, 70)]
+    [DataRow(64, 101, 5, DisplayName = "As many as there are bits for those that are known, and the asker knows none")]
+    public void Many_addresses_are_all_told(int count, int firstKnown, int knownCount)
     {
-        var addresses = Enumerable.Range(1, 200).Select(static i => $"192.0.2.{i}/24").ToArray();
+        var addresses = Enumerable.Range(1, count).Select(static i => $"192.0.2.{i}/24").ToArray();
         var (_, announcement) = _network.CreateMachine(addresses).Announce("melody");
         _network.Advance(10);
         Assert.IsTrue(announcement.IsAnnounced);
         _network.Take();
-        _network.Send("192.0.2.222", 5353, Ask([("melody", DnsType.A)], known: [.. Enumerable.Range(1, 70).Select(static i => A("melody", $"192.0.2.{i}"))]));
+        _network.Send("192.0.2.222", 5353, Ask([("melody", DnsType.A)], known: [.. Enumerable.Range(firstKnown, knownCount).Select(static i => A("melody", $"192.0.2.{i}"))]));
         _network.Advance(1);
-        Assert.AreEqual(200, _network.Take()[1..].Sum(static message => Records(message.Bytes).Count(static record => record.StartsWith("Answer melody.local A", StringComparison.Ordinal))));
+        Assert.AreEqual(count, _network.Take()[1..].Sum(static message => Records(message.Bytes).Count(static record => record.StartsWith("Answer melody.local A", StringComparison.Ordinal))));
     }
 }

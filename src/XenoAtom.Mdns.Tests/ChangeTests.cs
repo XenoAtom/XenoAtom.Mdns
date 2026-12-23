@@ -155,8 +155,10 @@ public class ChangeTests
         _network.Send("192.0.2.9", 5353, Ask(Service, DnsType.Srv));
         _network.Send("192.0.2.9", 5353, Ask("_melody._tcp", DnsType.Ptr));
         _network.Advance(1);
-        Assert.IsTrue(Records(_network.Take()[^1].Bytes)[0].EndsWith(" other._melody._tcp.local", StringComparison.Ordinal));
-        Assert.HasCount(0, _network.Take());
+        Assert.EndsWith(" other._melody._tcp.local", Records(_network.Take()[^1].Bytes)[0]);
+        _network.Send("192.0.2.9", 5353, Ask("_services._dns-sd._udp", DnsType.Ptr));
+        _network.Advance(1);
+        Assert.EndsWith(" _melody._tcp.local", Records(_network.Take()[^1].Bytes)[0]);
         Assert.ThrowsExactly<ObjectDisposedException>(() => announcement.SetText([]));
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => announcement.WaitUntilAnnouncedAsync());
     }
@@ -174,6 +176,19 @@ public class ChangeTests
         var lastGoodbye = records.Last(static entry => entry.record.Contains(" Srv 0 ", StringComparison.Ordinal)).Time;
         var firstAnswer = records.First(static entry => entry.record.StartsWith("Answer", StringComparison.Ordinal) && entry.record.Contains(" Srv 120 ", StringComparison.Ordinal)).Time;
         Assert.IsLessThan(firstAnswer, lastGoodbye, "A goodbye after it would remove the new service from the lists of the others");
+    }
+
+    [TestMethod]
+    public async Task Old_goodbye_ends_when_another_machine_has_the_name_now()
+    {
+        var (responder, announcement) = Start();
+        await announcement.DisposeAsync();
+        var again = responder.Add(new MdnsService("lab-pc", "_melody._tcp", 7702));
+        _network.Advance(0.5);
+        _network.Send("192.0.2.9", 5353, Answer(Srv(Service, "other", 1)));
+        _network.Advance(10);
+        Assert.AreEqual("lab-pc (2)", again.Name);
+        Assert.AreEqual(1, _network.Take().Count(static message => Records(message.Bytes).Any(static record => record.Contains(" Srv 0 ", StringComparison.Ordinal))), "The second goodbye would come after the answer of the other machine");
     }
 
     [TestMethod]

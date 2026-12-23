@@ -39,7 +39,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     private const int MaxLegacyQuestions = 10;
 
     /// <summary>How many answers wait at the same time. When there are more, they do not wait.</summary>
-    private const int MaxPendingAnswers = 64;
+    internal const int MaxPendingAnswers = 64;
 
     /// <summary>How long an asker can send what it knows already.</summary>
     private const long LongestWait = 5 * Second;

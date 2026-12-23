@@ -169,6 +169,59 @@ public class AnswerTests
         var (delay, records) = Ask1(Ask([(Service, DnsType.Srv), ("melody", DnsType.A), ("other", DnsType.A)]));
         Assert.IsTrue(delay is >= 20 and <= 120);
         CollectionAssert.AreEqual((string[])["Answer lab-pc._melody._tcp.local Srv 120 melody.local 7700", "Answer melody.local A 120 192.0.2.1"], records[..2]);
+        _network.Advance(1);
+        (delay, _) = Ask1(Ask([(Service, DnsType.Srv), ("melody", DnsType.A)]));
+        Assert.IsTrue(delay is >= 20 and <= 120, "Also when all of it is ours");
+    }
+
+    [TestMethod]
+    public void Answer_that_others_have_too_does_not_go_early_with_another_one()
+    {
+        // RFC 6762, section 6: the pause is there so that not all answer at the same moment.
+        Start("192.0.2.1/24");
+        _network.Send(Asker, 5353, Ask(Type, DnsType.Ptr));
+        _network.Send(Asker, 5353, Ask(Service, DnsType.Srv));
+        _network.Advance(1);
+        var messages = _network.Take()[1..];
+        Assert.HasCount(3, messages);
+        Assert.AreEqual(messages[0].Time, messages[1].Time);
+        Assert.StartsWith("Answer lab-pc._melody._tcp.local Srv ", Records(messages[1].Bytes)[0]);
+        Assert.IsFalse(Records(messages[1].Bytes).Any(static record => record.Contains(" Ptr ", StringComparison.Ordinal)));
+        Assert.StartsWith("Answer _melody._tcp.local Ptr ", Records(messages[2].Bytes)[0]);
+        Assert.IsTrue((messages[2].Time - messages[0].Time).TotalMilliseconds is >= 20 and <= 120);
+    }
+
+    [TestMethod]
+    public void Number_of_answers_that_wait_has_a_limit()
+    {
+        // Strangers decide how many askers there are. Who finds no place gets its answer without the pause.
+        Start("192.0.2.1/24");
+        var question = Ask([(Type, DnsType.Ptr)], isTruncated: true);
+        AskMany(question);
+        AskMany(Ask([], known: [s_pointer])); // Their answers are not needed any more, so the places are free again.
+        _network.Take();
+        var (delay, _) = Ask1(question);
+        Assert.IsTrue(delay is >= 400 and <= 500, $"It has a place, and waits for more: {delay} ms");
+
+        _network.Advance(2);
+        AskMany(question);
+        _network.Take();
+        (delay, _) = Ask1(question);
+        Assert.IsTrue(delay is >= 20 and <= 120, $"It has no place: {delay} ms");
+
+        _network.Advance(2);
+        _network.Take();
+        question = Ask(Type, DnsType.Ptr, wantsUnicast: true);
+        AskMany(question);
+        Assert.HasCount(ResponderLink.MaxPendingAnswers, _network.Take());
+        _network.Send(Asker, 5353, question);
+        _network.Advance(0.001);
+        Assert.HasCount(2, _network.Take(), "It has no place, so its answer comes at once");
+
+        void AskMany(byte[] message)
+        {
+            for (var i = 0; i < ResponderLink.MaxPendingAnswers; i++) _network.Send($"192.0.2.{10 + i}", 5353, message);
+        }
     }
 
     [TestMethod]
@@ -215,7 +268,7 @@ public class AnswerTests
         Start("192.0.2.1/24");
         for (var i = 0; i < 4; i++)
         {
-            _network.Send(Asker, 5353, Ask([("melody", DnsType.A)], wanted: [A("other", Asker)]));
+            _network.Send(Asker, 5353, Ask([("melody", DnsType.A)], known: [A("melody", Asker)], wanted: [A("other", Asker)]));
             _network.Advance(0.3);
         }
         Assert.AreEqual(2, _network.Take().Count(static message => message.Socket is not null));
@@ -386,6 +439,36 @@ public class AnswerTests
     }
 
     [TestMethod]
+    [DataRow("_services._dns-sd._udp", Type, 4500, false)]
+    [DataRow("_services._dns-sd._udp", Type, 4499, true, DisplayName = "The others would forget it earlier")]
+    [DataRow(Type, Service, 4500, true, DisplayName = "Nobody else can say this about our service")]
+    public void Answer_of_another_one_counts_when_it_is_as_good_as_ours(string name, string target, int ttl, bool isAnswered)
+    {
+        // RFC 6762, section 7.4
+        Start("192.0.2.1/24");
+        _network.Send(Asker, 5353, Ask(name, DnsType.Ptr));
+        _network.Send("192.0.2.8", 5353, Answer(Ptr(name, target, (uint)ttl)));
+        _network.Advance(1);
+        Assert.HasCount(isAnswered ? 3 : 2, _network.Take());
+    }
+
+    [TestMethod]
+    public void Announcement_is_repeated_when_another_one_says_the_same()
+    {
+        // RFC 6762, section 8.3: at least two times
+        const string types = "_services._dns-sd._udp";
+        var (_, announcement) = _network.CreateMachine("192.0.2.1/24").Announce("melody");
+        while (!announcement.IsAnnounced) _network.Advance(0.01);
+        for (var i = 0; i < 50; i++)
+        {
+            _network.Send("192.0.2.8", 5353, Answer(Ptr(types, Type)));
+            _network.Advance(0.1);
+        }
+        // The third one is not needed: the network got it from the other machine.
+        Assert.AreEqual(2, _network.Take().Count(static message => message.Socket is not null && Records(message.Bytes).Contains($"Answer {types}.local Ptr 4500 {Type}.local")));
+    }
+
+    [TestMethod]
     [DataRow(4500, 4500, 0, DisplayName = "The same lifetime")]
     [DataRow(2249, 4500, 1, DisplayName = "The others would forget it too early")]
     [DataRow(0, 4500, 1, DisplayName = "Another one says goodbye for it")]
@@ -397,11 +480,18 @@ public class AnswerTests
         _network.Advance(2);
         var messages = _network.Take()[1..];
         Assert.HasCount(count, messages);
-        if (count > 0) Assert.AreEqual($"Answer _melody._tcp.local Ptr {expectedTtl} lab-pc._melody._tcp.local", Records(messages[0].Bytes)[0]);
+        var time = _network.Time.Now - TimeSpan.FromSeconds(2);
+        if (count > 0)
+        {
+            Assert.AreEqual($"Answer _melody._tcp.local Ptr {expectedTtl} lab-pc._melody._tcp.local", Records(messages[0].Bytes)[0]);
+            Assert.IsTrue((messages[0].Time - time).TotalMilliseconds is >= 20 and <= 120, "Other machines can have the record too");
+        }
 
         _network.Send(Asker, 5353, Answer(Srv(Service, "melody", 7700, ttl == 0 ? 0 : (uint)ttl / 40)));
         _network.Advance(2);
-        Assert.HasCount(1 + count, _network.Take());
+        messages = _network.Take();
+        Assert.HasCount(1 + count, messages);
+        Assert.AreEqual(messages[0].Time, messages[^1].Time, "Only we have it, so there is no reason to wait");
     }
 
     // ---- Direct answers
@@ -442,6 +532,38 @@ public class AnswerTests
     }
 
     [TestMethod]
+    public void Direct_answer_after_a_long_question_is_given_when_all_know_the_record()
+    {
+        // RFC 6762, sections 5.4 and 7.2
+        Start("192.0.2.1/24");
+        var question = Ask([(Type, DnsType.Ptr)], wantsUnicast: true, isTruncated: true);
+        Assert.IsNotNull(AskDirect());
+        _network.Advance(1200);
+        Assert.IsNull(AskDirect(), "It was sent longer ago than a quarter of its life");
+
+        Sockets.Peer? AskDirect()
+        {
+            _network.Send(Asker, 5353, question);
+            _network.Advance(1);
+            var messages = _network.Take();
+            Assert.HasCount(2, messages);
+            return messages[1].Target;
+        }
+    }
+
+    [TestMethod]
+    public void Record_that_is_wanted_in_both_ways_goes_to_the_group()
+    {
+        Start("192.0.2.1/24");
+        var question = new DnsMessageWriter(new byte[DnsMessage.MaxLength], 0);
+        Assert.IsTrue(question.TryWriteQuestion(Name(Service).Bytes, DnsType.Srv, wantsUnicast: true));
+        Assert.IsTrue(question.TryWriteQuestion(Name(Service).Bytes, DnsType.Any));
+        _network.Send(Asker, 5353, question.Written);
+        _network.Advance(1);
+        Assert.IsNull(_network.Take()[1..].Single().Target);
+    }
+
+    [TestMethod]
     public void Asker_from_another_network_gets_no_direct_answer()
     {
         // RFC 6762, section 11
@@ -455,6 +577,10 @@ public class AnswerTests
         _network.Send("198.51.100.1", 5000, Ask(Type, DnsType.Ptr));
         _network.Advance(1);
         Assert.HasCount(2, _network.Take());
+        _network.Advance(3600);
+        _network.Send("198.51.100.1", 5000, Ask("melody", DnsType.A));
+        _network.Advance(1);
+        Assert.HasCount(1, _network.Take(), "It is no reason to tell the group again either");
     }
 
     [TestMethod]

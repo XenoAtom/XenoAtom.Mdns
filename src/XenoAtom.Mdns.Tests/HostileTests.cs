@@ -238,6 +238,8 @@ public class HostileTests
         machine.OpenFault = new NotSupportedException("From the test");
         var (responder, announcement) = machine.Announce("melody");
         Assert.StartsWith("An error in XenoAtom.Mdns. Please report it at https://github.com/XenoAtom/XenoAtom.Mdns/issues: System.NotSupportedException: From the test", responder.Problem);
+        machine.Plug("eth0", _network.Cable, "192.0.2.2/24");
+        Assert.AreEqual(1, machine.OpenedSockets, "The pause is for everything");
         _network.Time.Advance(100);
         Assert.IsTrue(machine.OpenedSockets is > 5 and < 20, $"{machine.OpenedSockets} attempts: it must not try for ever without a pause");
         machine.OpenFault = null;

@@ -52,7 +52,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 5.2, 10.4, 10.5 | The cache: when a record is asked for again, when it ends, and what is a hint that it is wrong. | **Not done:** there is no cache. The browser knows only what was answered to its own questions, and asks for each service in each round: `Lost_answers_do_not_remove_a_service`, `Changes_are_seen_in_time`, `Addresses_of_a_kind_that_is_gone_are_left_out`, `Addresses_stay_when_two_of_three_answers_are_lost`, `What_nobody_tells_any_more_is_left_out`, `Text_and_addresses_stay_when_they_are_lost_for_a_whole_round`, `Text_that_comes_late_is_seen` |
 | 5.2 | A compliant querier asks from port 5353 and listens there. | **Not done:** our browser is a simple client (5.1). So it needs no right to use the port, and works beside every other program that does. |
 | 5.4 | The bit for a direct answer is only set in the first questions. | **Not done:** a simple client gets a direct answer in any case, but Windows gives it only for the bit. So each question of our browser is in its message twice, without the bit and with it: `Machine_that_knows_only_one_kind_of_question_is_found`. The questions of a responder never have it, see 8.1. |
-| 5.4 | A question with this bit gets a direct answer, when the group got the record in the last quarter of its lifetime. | `Direct_answer_is_given_when_all_know_the_record`, `Record_with_a_short_life_is_announced_again` |
+| 5.4 | A question with this bit gets a direct answer, when the group got the record in the last quarter of its lifetime. | `Direct_answer_is_given_when_all_know_the_record`, `Direct_answer_after_a_long_question_is_given_when_all_know_the_record`, `Record_that_is_wanted_in_both_ways_goes_to_the_group`, `Record_with_a_short_life_is_announced_again` |
 | 5.5 | A question that was sent directly to us is answered in the same way. | `Question_that_comes_directly_is_answered`. On Linux, such questions do not reach us: the socket only listens to the group, so that it takes nothing away from the other programs. |
 | 5.5, 11 | A direct question from another network is ignored. | `Asker_from_another_network_gets_no_direct_answer`, `Network_of_a_card_is_known` |
 
@@ -66,7 +66,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 6, 6.1 | A name that is ours, with a type that we do not have, gets the answer that there is none. | `Missing_kind_of_address_is_told`, `Simple_client_hears_that_there_is_no_such_record` |
 | 6 | An answer to the group has no questions. When we receive one with questions, they are ignored. | `WireInspector`, `Responders_survive_everything` |
 | 6 | An answer comes at once when only we can give it. | `Question_that_only_we_can_answer_is_answered_at_once` |
-| 6 | It waits for 20 to 120 ms when others can answer too. | `Question_for_a_type_gets_the_service_and_all_that_is_needed_to_connect`, `Direct_answer_for_a_type_waits_too`, `Simple_client_waits_for_a_type_like_the_others` |
+| 6 | It waits for 20 to 120 ms when others can answer too. | `Question_for_a_type_gets_the_service_and_all_that_is_needed_to_connect`, `Direct_answer_for_a_type_waits_too`, `Simple_client_waits_for_a_type_like_the_others`, `Answer_that_others_have_too_does_not_go_early_with_another_one` |
 | 6, 7.2, 18.5 | It waits for 400 to 500 ms when the asker says that more known answers follow. | `Known_records_can_come_in_several_messages` |
 | 6 | Answers come from port 5353. Those from another port are ignored. | `WireInspector`, `Answer_from_another_port_is_no_conflict`, `Other_answers_do_not_count` |
 | 6 | Answers go to the group, except for those who want or need a direct one. | `WireInspector` |
@@ -88,10 +88,10 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 6.7 | A simple client gets a conventional direct answer, with its number and its question, without the cache-flush bit, and with a lifetime of at most 10 seconds. | `WireInspector`, `Simple_client_gets_a_conventional_answer`. We answer and repeat at most 10 questions, and only those that fit into 512 bytes: `Many_questions_of_a_simple_client_are_not_all_answered`, `Long_questions_of_a_simple_client_leave_room_for_the_answer` |
 | 7.1 | What the asker knows is not sent, unless half of its lifetime is over. | `Record_that_the_asker_knows_is_left_out`, `Other_records_do_not_suppress_the_answer` |
 | 7.1 | What others say that they know is not remembered. | We remember nothing of others: `What_does_not_concern_us_needs_no_memory` |
-| 7.2 | A list of known answers can come in several messages, and each one gives more time. | `Known_records_can_come_in_several_messages`, `Asker_that_never_ends_gets_its_answer` |
+| 7.2 | A list of known answers can come in several messages, and each one gives more time. | `Known_records_can_come_in_several_messages`, `Asker_that_never_ends_gets_its_answer`, `Number_of_answers_that_wait_has_a_limit` |
 | 7.1, 7.2 | How such a list is sent. | **Not done:** we send none, see 5.2. |
 | 7.3 | A question that another one has just asked is not asked again. | **Not done:** our browser does not hear the others, and they would not send it their answers. |
-| 7.4 | An answer that another one has just given is not given again. | `Answer_that_another_one_gives_is_not_given_again`. Only for the list of types, because no other machine has our other records. |
+| 7.4 | An answer that another one has just given is not given again. | `Answer_that_another_one_gives_is_not_given_again`, `Answer_of_another_one_counts_when_it_is_as_good_as_ours`. Only for the list of types, because no other machine has our other records. |
 
 ### Start, changes and conflicts
 
@@ -105,7 +105,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 8.1 | After fifteen conflicts in ten seconds, at least five seconds between two attempts. | `After_many_conflicts_the_questions_become_rare`, `Names_that_are_disputed_again_and_again_are_asked_for_rarely`, `One_who_claims_every_name_does_not_stop_us` |
 | 8.1 | No question when the name cannot be in use, or for a proxy. | We never know that, and are no proxy. |
 | 8.2 | Two machines ask at the same moment: the records are compared without compressed names, and one of them wins. | `Records_are_compared_as_in_the_standard`, `One_of_two_questions_wins`, `Address_of_ours_in_the_question_of_another_machine_counts_too`, `Question_from_another_port_does_not_take_the_name`, `Question_of_a_machine_with_many_addresses_has_those_that_fit`, `Two_machines_that_start_at_the_same_moment_get_two_names` |
-| 8.3 | All records are announced at least twice, one second apart. | `Start_asks_three_times_and_announces_three_times`, `Service_that_is_added_later_is_asked_for_alone` |
+| 8.3 | All records are announced at least twice, one second apart. | `Start_asks_three_times_and_announces_three_times`, `Service_that_is_added_later_is_asked_for_alone`, `Announcement_is_repeated_when_another_one_says_the_same` |
 | 8.3 | No announcement without a reason, and never regularly. | `Nothing_happens_when_nobody_asks`, `Same_cards_change_nothing` |
 | 8.4 | New data is announced again. | `New_text_is_announced_without_a_question`, `New_address_is_announced_and_the_name_stays` |
 | 8.4 | Old data of shared records gets a goodbye, that of our own ones does not. | `Removed_service_says_goodbye_twice`, `Old_text_is_not_sent_any_more`. When no new data replaces it, it gets a goodbye too: `Last_address_of_a_kind_is_taken_back` |
