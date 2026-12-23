@@ -167,6 +167,28 @@ public class HostileTests
     }
 
     [TestMethod]
+    [DataRow("192.0.2.9", 4)]
+    [DataRow("fe80::9", 16)]
+    public void Address_of_another_class_can_have_any_length(string address, int length)
+    {
+        // Only the data of the class for the internet is checked when a message is read.
+        var responder = _network.CreateMachine("192.0.2.1/24").CreateResponder("melody");
+        responder.Start();
+        var question = Ask([("melody", DnsType.Any)], wanted: [A("melody", address)]);
+        question[^(length + 7)] = 3;
+        question[^(length + 1)] = 1;
+        question = question[..^(length - 1)];
+        Assert.IsTrue(DnsMessage.TryRead(question, out _));
+        for (var i = 0; i < 20; i++)
+        {
+            _network.Send("192.0.2.9", 5353, question);
+            _network.Advance(0.1);
+        }
+        _network.Advance(60);
+        Assert.IsNull(responder.Problem);
+    }
+
+    [TestMethod]
     public void Error_inside_ends_neither_the_program_nor_the_responder()
     {
         // No such error is known. If there is one, the program must not end because of a message of a stranger.

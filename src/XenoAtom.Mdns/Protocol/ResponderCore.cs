@@ -406,7 +406,7 @@ internal sealed class ResponderCore
     /// <summary>Gets whether a record has an address of this machine, of any card.</summary>
     internal bool HasAddress(DnsRecordRef record)
     {
-        if (record.Type is not (DnsType.A or DnsType.Aaaa)) return false;
+        if (record.Class != DnsClass.Internet || record.Type is not (DnsType.A or DnsType.Aaaa)) return false;
         var other = Peer.Create(record.Data, 0);
         foreach (var link in _links)
         {

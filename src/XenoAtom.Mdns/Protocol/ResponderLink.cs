@@ -681,6 +681,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         foreach (var record in message.Records)
         {
             if (record.Section != DnsSection.Authority || !TryFindName(record.Name, out var entry) || entry.Claim is not { State: ClaimState.Probing } claim) continue;
+            if (claim.IsMachine && core.HasAddress(record)) continue; // Another card of this machine asks in the same network.
             if (!_conflicts.Contains(claim))
             {
                 _conflicts.Add(claim);

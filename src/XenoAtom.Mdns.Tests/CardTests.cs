@@ -208,6 +208,19 @@ public class CardTests
     }
 
     [TestMethod]
+    public void Many_cards_in_the_same_network_are_no_conflict()
+    {
+        // Our own messages come back over each of the other cards, and many of them are on their way at the same moment.
+        _network.Cable.MaxDelay = TimeSpan.FromMilliseconds(100);
+        var machine = _network.CreateMachine();
+        for (var i = 0; i < 60; i++) machine.Plug($"eth{i}", _network.Cable, $"192.0.2.{i + 1}/24", $"fe80::{i + 1:x}/64");
+        var (responder, _) = machine.Announce("melody");
+        _network.Advance(60);
+        Assert.AreEqual("melody", responder.HostName);
+        Assert.IsNull(responder.Problem);
+    }
+
+    [TestMethod]
     public void Bridge_that_sends_our_messages_back_is_no_conflict()
     {
         // A radio network and a cable that are connected twice, or a proxy
