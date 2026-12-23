@@ -1,0 +1,72 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// Licensed under the BSD-Clause 2 license.
+// See license.txt file in the project root for full license information.
+
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+
+namespace XenoAtom.Mdns;
+
+/// <summary>
+/// A network card: its name and its addresses. A program needs it only to name its cards itself, with <see cref="MdnsNetwork(IEnumerable{MdnsNetworkCard})"/>.
+/// </summary>
+public sealed class MdnsNetworkCard
+{
+    private readonly CardAddress[] _addresses;
+
+    /// <summary>Describes a card.</summary>
+    /// <param name="name">The name in the system, such as <c>eth0</c>.</param>
+    /// <param name="addresses">
+    /// Its IPv4 and IPv6 addresses with the length of their network, such as <c>192.168.1.50/24</c> and <c>fe80::5054:ff:fe12:3456/64</c>. All of them are told to the network, and an address that is missing here is not. A card without addresses is not used.
+    /// </param>
+    /// <exception cref="ArgumentException">The name is empty, or an address is not valid. The message says which one.</exception>
+    public MdnsNetworkCard(string name, params IEnumerable<string> addresses)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(addresses);
+        Name = name;
+        _addresses = [.. addresses.Select(static text => CardAddress.Parse(text, nameof(addresses))).Distinct()];
+        Addresses = [.. _addresses.Select(static address => address.ToString())];
+    }
+
+    /// <summary>Gets the name in the system, such as <c>eth0</c>.</summary>
+    public string Name { get; }
+
+    /// <summary>Gets the addresses with the length of their network, such as <c>192.168.1.50/24</c>.</summary>
+    public IReadOnlyList<string> Addresses { get; }
+
+    /// <summary>
+    /// Gets the number of the card in the system (the interface index). The default is 0: the number is looked up with <see cref="Name"/>. On Linux this needs no rights, and a service in a sandbox can do it.
+    /// </summary>
+    public int Index { get; init { ArgumentOutOfRangeException.ThrowIfNegative(value); field = value; } }
+
+    /// <summary>Gets the addresses for the library.</summary>
+    internal ReadOnlySpan<CardAddress> CardAddresses => _addresses;
+
+    /// <summary>Gets the name and the addresses, such as <c>eth0 (192.168.1.50/24)</c>.</summary>
+    /// <returns>A text for a person.</returns>
+    public override string ToString() => $"{Name} ({string.Join(", ", Addresses)})";
+}
+
+/// <summary>An address of a card with the length of its network.</summary>
+internal readonly record struct CardAddress(IPAddress Address, int PrefixLength)
+{
+    internal static CardAddress Parse(string? text, string parameter)
+    {
+        var slash = text?.IndexOf('/') ?? -1;
+        if (slash < 0 || !IPAddress.TryParse(text.AsSpan(0, slash), out var address) || !int.TryParse(text.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var length)
+            || length > (address.AddressFamily == AddressFamily.InterNetwork ? 32 : 128))
+        {
+            throw new ArgumentException($"'{text}' is not an address with the length of its network, such as '192.168.1.50/24' or 'fe80::1/64'.", parameter);
+        }
+        if (address.IsIPv4MappedToIPv6 || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) || address.IsIPv6Multicast || (address.AddressFamily == AddressFamily.InterNetwork && address.GetAddressBytes()[0] >= 224))
+        {
+            throw new ArgumentException($"'{text}' cannot be the address of a network card.", parameter);
+        }
+        if (address.AddressFamily == AddressFamily.InterNetworkV6) address.ScopeId = 0; // The card is known.
+        return new CardAddress(address, length);
+    }
+
+    public override string ToString() => $"{Address}/{PrefixLength}";
+}

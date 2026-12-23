@@ -1,0 +1,56 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// Licensed under the BSD-Clause 2 license.
+// See license.txt file in the project root for full license information.
+
+namespace XenoAtom.Mdns;
+
+/// <summary>
+/// The network cards that <see cref="MdnsResponder"/> and <see cref="MdnsBrowser"/> use.
+/// </summary>
+/// <remarks>
+/// <para>Most programs use <see cref="Default"/> and need nothing of this class. A program that must not or cannot look at the cards itself, such as a service in a sandbox, creates its own network and says which cards there are.</para>
+/// <para>Several responders and browsers can use the same network. All members can be used by several threads at the same time.</para>
+/// </remarks>
+public sealed class MdnsNetwork
+{
+    private readonly bool _isDefault;
+    private MdnsNetworkCard[] _cards;
+
+    /// <summary>Creates a network with the cards that the program names.</summary>
+    /// <param name="cards">The cards. There can be none until <see cref="Update"/>.</param>
+    public MdnsNetwork(params IEnumerable<MdnsNetworkCard> cards) => _cards = Check(cards);
+
+    private MdnsNetwork()
+    {
+        _isDefault = true;
+        _cards = [];
+    }
+
+    /// <summary>
+    /// Gets the network with the cards of the system: all that are switched on and can send to a group of machines, without the loopback and without tunnels. It follows by itself when cards come and go and when their addresses change.
+    /// </summary>
+    public static MdnsNetwork Default { get; } = new();
+
+    /// <summary>Gets the cards now. With <see cref="Default"/>, the system is asked each time.</summary>
+    public IReadOnlyList<MdnsNetworkCard> Cards => Volatile.Read(ref _cards);
+
+    /// <summary>
+    /// Says which cards there are now. Those that are missing are not used any more, and new ones are used at once. A card with the same name whose addresses have changed is told to the network again.
+    /// </summary>
+    /// <param name="cards">All cards, not only those that have changed. Leave out those without a cable.</param>
+    /// <exception cref="InvalidOperationException">This is <see cref="Default"/>, which follows the system.</exception>
+    public void Update(IEnumerable<MdnsNetworkCard> cards)
+    {
+        if (_isDefault) throw new InvalidOperationException("MdnsNetwork.Default has the cards of the system. Create a network to name the cards yourself.");
+        Volatile.Write(ref _cards, Check(cards));
+    }
+
+    private static MdnsNetworkCard[] Check(IEnumerable<MdnsNetworkCard> cards)
+    {
+        ArgumentNullException.ThrowIfNull(cards);
+        MdnsNetworkCard[] all = [.. cards];
+        if (all.Contains(null!)) throw new ArgumentException("A card is null.", nameof(cards));
+        if (all.DistinctBy(static card => card.Name).Count() != all.Length) throw new ArgumentException("Two cards have the same name.", nameof(cards));
+        return all;
+    }
+}

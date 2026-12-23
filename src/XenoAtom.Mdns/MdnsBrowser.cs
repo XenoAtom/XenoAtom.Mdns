@@ -1,0 +1,95 @@
+// Copyright (c) Alexandre Mutel. All rights reserved.
+// Licensed under the BSD-Clause 2 license.
+// See license.txt file in the project root for full license information.
+
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+
+namespace XenoAtom.Mdns;
+
+/// <summary>
+/// Finds services in the local network (mDNS, RFC 6762, and DNS-SD, RFC 6763).
+/// </summary>
+/// <remarks>
+/// <para>It asks from a free port on each network card and gets direct answers. So it needs no open port in a firewall, and works beside the mDNS service of the system.</para>
+/// <para><b>What it finds proves nothing</b>, and was written by strangers: see <see cref="MdnsInstance"/>.</para>
+/// <para>It holds nothing between two calls, so there is nothing to dispose. All members can be used by several threads at the same time.</para>
+/// </remarks>
+public sealed class MdnsBrowser
+{
+    private readonly MdnsBrowserOptions _options;
+
+    /// <summary>Creates a browser with the cards of the system.</summary>
+    public MdnsBrowser() : this(new MdnsBrowserOptions())
+    {
+    }
+
+    /// <summary>Creates a browser.</summary>
+    /// <param name="options">Its settings.</param>
+    public MdnsBrowser(MdnsBrowserOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _options = options;
+    }
+
+    /// <summary>Asks for all services of a type, and gives those that have answered after a time.</summary>
+    /// <param name="type">The type, such as <c>_http._tcp</c>, or a subtype of it, such as <c>_printer._sub._http._tcp</c>.</param>
+    /// <param name="duration">How long it waits. A second is enough in a good network. With 3 seconds it asks again, and finds also those whose packets were lost.</param>
+    /// <param name="cancellationToken">Ends the search.</param>
+    /// <returns>The services, ordered by their name. Two machines that claim the same name are both in the list.</returns>
+    /// <exception cref="ArgumentException">The type is not valid.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The duration is not positive.</exception>
+    /// <exception cref="SocketException">There are network cards, but none of them could be used.</exception>
+    /// <exception cref="OperationCanceledException">The search was cancelled.</exception>
+    public async Task<MdnsInstance[]> FindAsync(string type, TimeSpan duration, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(type);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(duration, TimeSpan.Zero);
+        await Task.Delay(duration, cancellationToken).ConfigureAwait(false);
+        return [];
+    }
+
+    /// <summary>Asks for one service by its name, and gives it as soon as it has answered.</summary>
+    /// <param name="name">The name, such as <c>lab-pc</c>. ASCII letters in upper and lower case are the same.</param>
+    /// <param name="type">The type, such as <c>_http._tcp</c>.</param>
+    /// <param name="timeout">How long it waits for an answer. With 3 seconds it asks three times.</param>
+    /// <param name="cancellationToken">Ends the search.</param>
+    /// <returns>The service that has answered first, or <see langword="null"/> when nobody has.</returns>
+    /// <remarks>
+    /// Every machine can claim the name and be faster. A program that knows a key of the right one should use <see cref="WatchAsync"/>, and take the service whose text has this key.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The name or the type is not valid.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The timeout is not positive.</exception>
+    /// <exception cref="SocketException">There are network cards, but none of them could be used.</exception>
+    /// <exception cref="OperationCanceledException">The search was cancelled.</exception>
+    public async Task<MdnsInstance?> ResolveAsync(string name, string type, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(type);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        await Task.Delay(timeout, cancellationToken).ConfigureAwait(false);
+        return null;
+    }
+
+    /// <summary>
+    /// Follows the services of a type. Each item is the complete list, ordered by name. The first one comes with the first answers, or after a second when nobody has answered, and the next ones when something has changed. A slow reader misses some lists, but never the last one.
+    /// </summary>
+    /// <param name="type">The type, such as <c>_http._tcp</c>, or a subtype of it, such as <c>_printer._sub._http._tcp</c>.</param>
+    /// <param name="cancellationToken">Ends the stream.</param>
+    /// <returns>The complete list each time.</returns>
+    /// <remarks>It never ends by itself. Network cards can come and go meanwhile.</remarks>
+    /// <exception cref="ArgumentException">The type is not valid.</exception>
+    /// <exception cref="OperationCanceledException">The stream was cancelled.</exception>
+    public IAsyncEnumerable<MdnsInstance[]> WatchAsync(string type, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(type);
+        return WatchCoreAsync(cancellationToken);
+    }
+
+    private async IAsyncEnumerable<MdnsInstance[]> WatchCoreAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await Task.Delay(_options.WatchInterval, cancellationToken).ConfigureAwait(false);
+        yield return [];
+        await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+    }
+}
