@@ -97,7 +97,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 
 | Section | Rule | Test, or why not |
 | :--- | :--- | :--- |
-| 8 | We ask and announce again after the start, after sleep, and when the network can have changed. | `Card_that_comes_later_is_used`, `Card_in_another_network_asks_again`, `Card_that_cannot_send_begins_again`, `Computer_that_has_slept_asks_again` |
+| 8 | We ask and announce again after the start, after sleep, and when the network can have changed. | `Card_that_comes_later_is_used`, `Card_in_another_network_asks_again`, `Card_that_cannot_send_begins_again`, `Computer_that_has_slept_asks_again`, `Clock_stands_still_while_the_computer_sleeps` |
 | 8.1 | Three questions with 250 ms between them, for all types of the name. | `WireInspector`, `Start_asks_three_times_and_announces_three_times`, `First_question_waits_for_a_random_time` |
 | 8.1 | These questions want a direct answer. | **Not done:** several programs share the port, and on Linux a direct answer reaches only one of them. That is often not the one that has asked, and it would not hear that the name is taken. Without the bit, the answer goes to all. |
 | 8.1 | What we know from before does not count, and neither does an answer that came before the first question. | `Answer_before_the_first_question_does_not_count` |

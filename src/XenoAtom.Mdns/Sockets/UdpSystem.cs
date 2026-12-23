@@ -16,7 +16,7 @@ internal sealed class UdpSystem : IMdnsSystem
     {
     }
 
-    public TimeProvider Time => TimeProvider.System;
+    public TimeProvider Time { get; } = new AwakeTime();
 
     public Random CreateRandom() => new();
 

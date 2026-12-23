@@ -245,6 +245,17 @@ public class SocketTests
         Assert.AreEqual(0, UdpSystem.GetIndex(new MdnsNetworkCard("there is no such card", "127.0.0.1/8")));
     }
 
+    [TestMethod]
+    public void Clock_stands_still_while_the_computer_sleeps()
+    {
+        // This is how a responder finds out that it has slept. No test can put the computer to sleep, so it only compares the clock with the one of .NET that is known to do so.
+        var time = UdpSystem.Instance.Time;
+        var before = Environment.TickCount64;
+        var now = time.GetTimestamp() * 1000 / time.TimestampFrequency;
+        Assert.IsInRange(before, Environment.TickCount64, now);
+        Assert.IsInRange(-10, 10, (time.GetUtcNow() - DateTimeOffset.UtcNow).TotalSeconds);
+    }
+
     private MdnsResponder CreateResponder() => new(new MdnsResponderOptions { HostName = $"host-{Guid.NewGuid():N}", Network = _network });
 
     private static EndPoint GetAddress(UdpSocket udp) => ((Socket)typeof(UdpSocket).GetField("_socket", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(udp)!).LocalEndPoint!;
