@@ -24,6 +24,9 @@ internal sealed class UdpSocket : MdnsSocket
     /// <summary>Windows: an answer to somebody who has gone meanwhile must not make the next receive fail (SIO_UDP_CONNRESET).</summary>
     private const int WindowsConnectionReset = unchecked((int)0x9800000C);
 
+    /// <summary>Windows: the same when a network cannot be reached (SIO_UDP_NETRESET). Everybody can send such a report.</summary>
+    private const int WindowsNetworkReset = unchecked((int)0x9800000F);
+
     private static readonly TimeSpan s_pauseAfterError = TimeSpan.FromSeconds(1);
 
     private readonly Socket _socket;
@@ -53,7 +56,11 @@ internal sealed class UdpSocket : MdnsSocket
         try
         {
             if (isResponder) _socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            if (OperatingSystem.IsWindows()) _socket.IOControl(WindowsConnectionReset, [0, 0, 0, 0], null);
+            if (OperatingSystem.IsWindows())
+            {
+                _socket.IOControl(WindowsConnectionReset, [0, 0, 0, 0], null);
+                _socket.IOControl(WindowsNetworkReset, [0, 0, 0, 0], null);
+            }
             _socket.Bind(new IPEndPoint(IsGroupOnly ? group : address, isResponder ? Peer.MdnsPort : 0));
 
             var level = isIPv4 ? SocketOptionLevel.IP : SocketOptionLevel.IPv6;
@@ -76,7 +83,8 @@ internal sealed class UdpSocket : MdnsSocket
         _group = new IPEndPoint(group, Peer.MdnsPort).Serialize();
         _target = new IPEndPoint(isIPv4 ? address : new IPAddress(address.GetAddressBytes(), index), 0).Serialize();
         _source = new SocketAddress(address.AddressFamily);
-        _ = ReceiveAsync();
+        // On a thread of its own: while there is a next message, a receive ends at once, and the one who opens the socket would handle all of them.
+        ThreadPool.UnsafeQueueUserWorkItem(static socket => _ = socket.ReceiveAsync(), this, preferLocal: false);
     }
 
     internal override bool IsGroupOnly { get; }

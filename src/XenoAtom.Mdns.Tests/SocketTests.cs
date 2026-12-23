@@ -112,6 +112,43 @@ public class SocketTests
     }
 
     [TestMethod]
+    [DoNotParallelize] // The other tests would lose their messages.
+    public async Task Flood_does_not_hold_the_one_who_opens_a_socket()
+    {
+        // While there is a next message, a receive ends at once. The one who opens the socket must not become the one who receives.
+        var group = new IPEndPoint(Peer.GroupIPv4, Peer.MdnsPort);
+        using var end = new CancellationTokenSource();
+        var flood = Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Factory.StartNew(() =>
+        {
+            using var sender = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            sender.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, BitConverter.ToInt32(IPAddress.Loopback.GetAddressBytes()));
+            while (!end.IsCancellationRequested) sender.SendTo([1], group);
+        }, TaskCreationOptions.LongRunning)));
+        var received = 0;
+        var receivedByOpener = 0;
+        var opener = new Thread(() =>
+        {
+            var self = Thread.CurrentThread;
+            for (var i = 0; i < 50; i++)
+            {
+                var count = Volatile.Read(ref received);
+                using var udp = new UdpSocket(s_card, isIPv4: true, isResponder: true, (_, _) =>
+                {
+                    if (Thread.CurrentThread == self) Interlocked.Increment(ref receivedByOpener);
+                    Interlocked.Increment(ref received);
+                });
+                SpinWait.SpinUntil(() => Volatile.Read(ref received) > count, TimeSpan.FromSeconds(30));
+            }
+        }) { IsBackground = true };
+        opener.Start();
+        await Task.Run(opener.Join).WaitAsync(TimeSpan.FromSeconds(60));
+        await end.CancelAsync();
+        await flood;
+        Assert.IsGreaterThanOrEqualTo(50, received);
+        Assert.AreEqual(0, receivedByOpener);
+    }
+
+    [TestMethod]
     [DoNotParallelize] // It measures the memory of the process.
     public async Task What_arrives_allocates_nothing()
     {
