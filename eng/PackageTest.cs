@@ -20,7 +20,7 @@ try
 
     using (var package = ZipFile.OpenRead(Directory.GetFiles(packages, "*.nupkg").Single()))
     {
-        foreach (var file in (string[])["lib/net11.0/XenoAtom.Mdns.dll", "lib/net11.0/XenoAtom.Mdns.xml", "readme.md"]) Check(package.GetEntry(file) is not null, $"the package contains {file}");
+        foreach (var file in (string[])["lib/net11.0/XenoAtom.Mdns.dll", "lib/net11.0/XenoAtom.Mdns.xml", "readme.md", "XenoAtom.Mdns.png"]) Check(package.GetEntry(file) is not null, $"the package contains {file}");
         using var reader = new StreamReader(package.GetEntry("XenoAtom.Mdns.nuspec")!.Open());
         Check(!reader.ReadToEnd().Contains("<dependency ", StringComparison.Ordinal), "the package has no dependency");
     }
@@ -52,11 +52,15 @@ try
     File.WriteAllText(Path.Combine(project, "Program.cs"), """
         using XenoAtom.Mdns;
 
-        var service = new MdnsService("lab-pc", "_sample._tcp", port: 7700) { Text = [new("version", "1")] };
-        await using var responder = new MdnsResponder(new MdnsResponderOptions { Network = new MdnsNetwork() });
-        Console.WriteLine($"{responder.Add(service).Name} {service.Text[0]}");
+        // Only on the loopback address: nothing goes into the network.
+        var network = new MdnsNetwork(new MdnsNetworkCard("loopback", "127.0.0.1/8"));
+        await using var responder = new MdnsResponder(new MdnsResponderOptions { Network = network });
+        responder.Add(new MdnsService("lab-pc", "_sample._tcp", port: 7700) { Text = [new("version", "1")] });
+        responder.Start();
+        var found = await new MdnsBrowser(new MdnsBrowserOptions { Network = network }).ResolveAsync("lab-pc", "_sample._tcp", TimeSpan.FromSeconds(30));
+        Console.WriteLine($"{found} {found?.Text[0]}");
         """);
-    Check(Run(project, "run", "-c", "Release").Contains("lab-pc version=1", StringComparison.Ordinal), "a program uses the package");
+    Check(Run(project, "run", "-c", "Release").Contains("lab-pc._sample._tcp at 127.0.0.1:7700 version=1", StringComparison.Ordinal), "a program with the package finds itself");
     Console.WriteLine("Passed");
     return 0;
 }

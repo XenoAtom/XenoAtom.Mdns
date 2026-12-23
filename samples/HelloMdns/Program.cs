@@ -6,6 +6,9 @@
 //
 //   HelloMdns announce "lab-pc" _sample._tcp 7700 version=1
 //   HelloMdns list _sample._tcp
+//   HelloMdns demo
+//
+// The demo does both by itself, and only on the loopback address: nothing goes into the network.
 
 using System.Globalization;
 using XenoAtom.Mdns;
@@ -27,9 +30,13 @@ try
         case ["list", var type]:
             await ListAsync(type, stop.Token);
             break;
+        case ["demo"]:
+            await DemoAsync(stop.Token);
+            break;
         default:
             Console.WriteLine("HelloMdns announce <name> <type> <port> [<key>=<value> ...]");
             Console.WriteLine("HelloMdns list <type>");
+            Console.WriteLine("HelloMdns demo");
             break;
     }
 }
@@ -55,6 +62,31 @@ static async Task ListAsync(string type, CancellationToken cancellationToken)
     {
         Console.WriteLine($"{services.Length} services");
         foreach (var service in services) Console.WriteLine($"  {service} {Clean(string.Join(' ', service.Text))}");
+    }
+}
+
+static async Task DemoAsync(CancellationToken cancellationToken)
+{
+    // Two machines want the same name. A program that names its cards itself does it like this, too.
+    var network = new MdnsNetwork(new MdnsNetworkCard("loopback", "127.0.0.1/8"));
+    await using var first = new MdnsResponder(new MdnsResponderOptions { HostName = "hello-first", Network = network });
+    await using var second = new MdnsResponder(new MdnsResponderOptions { HostName = "hello-second", Network = network });
+    var firstAnnouncement = first.Add(new MdnsService("lab-pc", "_sample._tcp", 7700) { Text = [new("version", "1")] });
+    first.Start();
+    await firstAnnouncement.WaitUntilAnnouncedAsync(cancellationToken);
+    Console.WriteLine($"The first one is '{firstAnnouncement.Name}'");
+
+    var secondAnnouncement = second.Add(new MdnsService("lab-pc", "_sample._tcp", 7701));
+    second.Start();
+    await secondAnnouncement.WaitUntilAnnouncedAsync(cancellationToken);
+    Console.WriteLine($"The second one is '{secondAnnouncement.Name}'");
+
+    // It ends when both are in the list.
+    var browser = new MdnsBrowser(new MdnsBrowserOptions { Network = network });
+    await foreach (var services in browser.WatchAsync("_sample._tcp", cancellationToken))
+    {
+        foreach (var service in services) Console.WriteLine($"Found {service} {Clean(string.Join(' ', service.Text))}");
+        if (services.Any(service => service.Name == firstAnnouncement.Name) && services.Any(service => service.Name == secondAnnouncement.Name)) break;
     }
 }
 

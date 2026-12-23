@@ -37,6 +37,6 @@ jobs:
         run: dotnet test -c Release -p:MdnsRuntimeAsync=false
         working-directory: src
       - name: HelloMdns with NativeAOT
-        run: dotnet publish -c Release -r linux-x64 -o out samples/HelloMdns && ./out/HelloMdns
+        run: dotnet publish -c Release -r linux-x64 -o out samples/HelloMdns && timeout 60 ./out/HelloMdns demo
       - name: Package in a project of a user
         run: dotnet run eng/PackageTest.cs
