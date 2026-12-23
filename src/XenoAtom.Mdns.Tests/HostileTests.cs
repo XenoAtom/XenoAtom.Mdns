@@ -33,9 +33,9 @@ public class HostileTests
         Assert.IsLessThan(received / 50, answers.Sum(static message => message.Bytes.Length));
 
         // The others still get theirs.
-        _network.Send("192.0.2.10", 5000, Ask(Service, DnsType.Srv));
-        _network.Advance(1);
-        Assert.HasCount(2, _network.Take());
+        for (var i = 10; i < 20; i++) _network.Send($"192.0.2.{i}", 5000, Ask(Service, DnsType.Srv));
+        _network.Advance(0.01);
+        Assert.HasCount(10, _network.Take().Where(static message => message.Socket is not null).Select(static message => message.Target).ToHashSet());
     }
 
     [TestMethod]

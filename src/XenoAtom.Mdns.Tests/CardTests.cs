@@ -499,6 +499,36 @@ public class CardTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "It has worked in between")]
+    [DataRow(true, DisplayName = "It has other addresses now")]
+    public void Old_problem_of_a_card_does_not_make_the_next_attempt_late(bool hasNewAddress)
+    {
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.OpenErrors["eth0"] = SocketError.AddressNotAvailable;
+        var (_, announcement) = machine.Announce("melody");
+        _network.Advance(3600); // It is tried once in a minute now.
+        if (hasNewAddress)
+        {
+            machine.Plug("eth0", _network.Cable, "192.0.2.2/24");
+            _network.Advance(0.1);
+        }
+        else
+        {
+            machine.OpenErrors.Clear();
+            _network.Advance(70);
+            Assert.IsTrue(announcement.IsAnnounced);
+            machine.SendErrors["eth0"] = SocketError.NetworkUnreachable;
+            _network.Send("192.0.2.9", 5353, Ask(Service, DnsType.Srv));
+            _network.Advance(0.5);
+        }
+        Assert.IsFalse(announcement.IsAnnounced);
+        machine.OpenErrors.Clear();
+        machine.SendErrors.Clear();
+        _network.Advance(5);
+        Assert.IsTrue(announcement.IsAnnounced);
+    }
+
+    [TestMethod]
     public void Card_that_does_not_work_does_not_disturb_the_others()
     {
         var other = _network.CreateCable();

@@ -55,7 +55,7 @@ public class ApiTests
     [DataRow("_80._tcp")]
     [DataRow("_a_b._tcp")]
     [DataRow("_a.b._tcp")]
-    [DataRow("_1234567890123456a._tcp")]
+    [DataRow("_123456789012345a._tcp")]
     public void Service_refuses_a_type(string type) => Assert.AreEqual("type", Assert.ThrowsExactly<ArgumentException>(() => new MdnsService("a", type, 80)).ParamName);
 
     [TestMethod]
@@ -95,6 +95,7 @@ public class ApiTests
     [DataRow("a=b")]
     [DataRow("é")]
     [DataRow("a\n")]
+    [DataRow("a\u007F")]
     public void Text_entry_refuses_a_key(string key) => Assert.ThrowsExactly<ArgumentException>(() => new MdnsTextEntry(key));
 
     [TestMethod]

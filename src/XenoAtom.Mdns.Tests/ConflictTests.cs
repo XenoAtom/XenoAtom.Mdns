@@ -465,6 +465,7 @@ public class ConflictTests
     [DataRow("lab-pc (x)", 2, false, "lab-pc (x) (2)")]
     [DataRow("lab-pc (-1)", 2, false, "lab-pc (-1) (2)")]
     [DataRow("lab-pc (99999999999)", 2, false, "lab-pc (99999999999) (2)")]
+    [DataRow("lab-pc (2147483647)", 2, false, "lab-pc (2147483647) (2)")]
     [DataRow(" (2)", 2, false, " (2) (2)")]
     [DataRow("melody", 2, true, "melody-2")]
     [DataRow("node-7", 2, true, "node-7-2")]
@@ -472,6 +473,18 @@ public class ConflictTests
     [DataRow("ééééééééééééééééééééééééééééééé", 2, false, "ééééééééééééééééééééééééééééé (2)", DisplayName = "No half character")]
     [DataRow("a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀", 2, false, "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀 (2)")]
     public void Number_is_added(string label, int number, bool isMachine, string expected) => Assert.AreEqual(expected, Claim.AddNumber(label, number, isMachine));
+
+    [TestMethod]
+    public void Free_name_is_found_soon_when_very_many_are_taken()
+    {
+        // With steps of one, the last machine of a large network would ask for 10,000 names, and wait for 5 seconds before each of them.
+        var claim = new Claim("melody", DnsName.Local, null);
+        HashSet<DnsName> taken = [.. Enumerable.Range(2, 10_000).Select(static number => DnsName.Create($"melody-{number}", DnsName.Local))];
+        var attempts = 0;
+        claim.Rename(new Random(1), name => ++attempts < 10_000 && taken.Contains(name));
+        Assert.IsLessThan(40, attempts);
+        Assert.DoesNotContain(claim.Name, taken);
+    }
 
     [TestMethod]
     public void Next_name_is_not_the_one_of_another_service()

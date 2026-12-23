@@ -53,6 +53,15 @@ public class DnsMessageTests
     }
 
     [TestMethod]
+    public void Pointer_that_was_reached_with_another_one_goes_back_too()
+    {
+        // The name at 16 goes back to 12, and from there forward to 14.
+        byte[] message = [.. new byte[12], 0xC0, 14, 0, 0, 0xC0, 12];
+        var position = 16;
+        Assert.IsFalse(DnsNameRef.TrySkip(message, ref position));
+    }
+
+    [TestMethod]
     public void Name_has_255_bytes_at_most()
     {
         // RFC 6762, appendix C: 255 bytes without the zero at the end
