@@ -506,6 +506,53 @@ public class WatchTests
     }
 
     [TestMethod]
+    [DataRow(1)]
+    [DataRow(10)]
+    [DataRow(60)]
+    public void Service_that_leaves_a_subtype_is_removed(int interval)
+    {
+        var responder = _network.CreateMachine("192.0.2.1/24").CreateResponder("host");
+        var announcement = responder.Add(new MdnsService("printer", Type, 80) { Subtypes = ["_printer"] });
+        responder.Start();
+        _network.Advance(10);
+        using var watch = new BrowserCore(Pc.Network, BrowserQuestion.CreateForType($"_printer._sub.{Type}", "type"), null, TimeSpan.FromSeconds(interval));
+        watch.Start();
+        _network.Advance(10);
+        Assert.IsTrue(watch.Lists.TryRead(out var before));
+        Assert.HasCount(1, before);
+
+        // The service stays, but does not belong to the subtype any more. A simple client does not hear the goodbye.
+        _ = announcement.DisposeAsync();
+        var replacement = responder.Add(new MdnsService("printer", Type, 80));
+        _network.Advance(interval + 10);
+
+        Assert.IsTrue(replacement.IsAnnounced);
+        Assert.IsTrue(watch.Lists.TryRead(out var after), "There is a new list without it");
+        Assert.IsEmpty(after);
+    }
+
+    [TestMethod]
+    public void Subtype_stays_when_answers_are_lost()
+    {
+        var responder = _network.CreateMachine("192.0.2.1/24").CreateResponder("host");
+        responder.Add(new MdnsService("printer", Type, 80) { Subtypes = ["_printer"] });
+        responder.Start();
+        _network.Advance(10);
+        using var watch = new BrowserCore(Pc.Network, BrowserQuestion.CreateForType($"_printer._sub.{Type}", "type"), null, TimeSpan.FromSeconds(1));
+        watch.Start();
+        _network.Advance(60);
+        Assert.IsTrue(watch.Lists.TryRead(out var before));
+        Assert.HasCount(1, before);
+
+        _network.Cable.Loss = 1;
+        _network.Advance(5);
+        _network.Cable.Loss = 0;
+        _network.Advance(30);
+
+        Assert.IsFalse(watch.Lists.TryRead(out _), "It has not changed");
+    }
+
+    [TestMethod]
     public void Card_that_does_not_work_is_tried_again()
     {
         _network.CreateMachine("192.0.2.1/24").Announce("melody");

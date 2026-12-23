@@ -159,7 +159,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 6.4 | A key has at least one character, printable ASCII without `=`, and is there once. | `Text_entry_refuses_a_key`, `Service_refuses_a_text`, `Text_is_read_as_the_standard_says` |
 | 6.4 | A key has at most nine characters. | The program chooses it. Longer ones are allowed, as many services have them. |
 | 6.5 | No value and an empty one are different. | `Text_entry_tells_no_value_from_an_empty_one`, `Text_is_read_as_the_standard_says` |
-| 7.1 | Subtypes. | `Subtypes_and_all_types_are_found`, `Subtype_finds_only_its_services` |
+| 7.1 | Subtypes. | `Subtypes_and_all_types_are_found`, `Subtype_finds_only_its_services`, `Service_that_leaves_a_subtype_is_removed`, `Subtype_stays_when_answers_are_lost` |
 | 8 | A record for a service that is not there, to reserve a name. | We send none, and ignore those of others: `Port_0_is_no_service` |
 | 9 | The list of all types in the network. | `Subtypes_and_all_types_are_found` |
 | 11 | The domains in which to look. | Only `.local`. |

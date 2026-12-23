@@ -29,6 +29,9 @@ internal sealed class BrowserQuestion
     /// <summary>Gets the full name that has the pointers to the services: the one of the type or of the subtype.</summary>
     internal DnsName Name { get; }
 
+    /// <summary>Gets whether only the services of a subtype are wanted. Nothing in a service says to which ones it belongs, only the pointer to it does.</summary>
+    internal bool IsSubtype => !Name.Equals(TypeName);
+
     /// <summary>Gets the full name of the service, or <see langword="null"/> when all of the type are wanted.</summary>
     internal DnsName? Instance { get; }
 

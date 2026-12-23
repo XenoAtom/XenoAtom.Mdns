@@ -187,7 +187,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         {
             foreach (var (sender, service) in removed) Remove(sender, service);
         }
-        if (missing?.Count > MaxSingleQuestions) AskAll(now);
+        if (missing?.Count > MaxSingleQuestions || (missing is not null && core.Question.IsSubtype)) AskAll(now);
         else if (missing is not null) (questions ??= []).AddRange(missing.Distinct().Select(static name => (name, DnsType.Srv)));
         if (questions is not null) Ask([.. questions.Distinct()], now);
         if (questions?.Exists(static question => question.Type == DnsType.Txt) == true) core.OnTextsAsked(now);
@@ -332,7 +332,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         if (record.Port == 0 || !IsValidHost(record.DataName)) return;
         if (service.Host is null) service.Questions = 0; // Now its addresses can be asked for, without waiting for the next time.
         sender.SetHost(service, record.DataName, record.Port, record.Priority, now);
-        See(service, now);
+        if (!core.Question.IsSubtype) See(service, now); // It is there, but it can have left the subtype.
     }
 
     private static bool IsValidHost(DnsNameRef name)

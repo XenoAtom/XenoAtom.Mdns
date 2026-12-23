@@ -25,7 +25,7 @@ A packet can be lost, above all in a wireless network. The browser asks at once,
 `WatchAsync` asks again and again, with pauses that grow up to `MdnsBrowserOptions.WatchInterval`: 10 seconds by default, and 1 hour at most.
 
 - A service that comes or changes is seen after this time at the latest.
-- One that says goodbye or ends stays in the list for about 6 seconds more. It is asked for five times again before it is removed, because an answer can be lost.
+- One that says goodbye or ends stays in the list for about 6 seconds more. It is asked for five times again before it is removed, because an answer can be lost. The same happens to one that leaves the subtype that is watched.
 - A program that watches for days, without a person who looks at it, should use some minutes. This keeps the network quiet.
 
 ## Connect
