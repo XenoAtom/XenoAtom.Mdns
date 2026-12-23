@@ -533,23 +533,31 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         return message.IsResponse ? source.Port == Peer.MdnsPort && ReceiveResponse(message, now) : ReceiveQuery(message, source, isOnLink, now);
     }
 
-    /// <summary>Two cards are in the same network. The others have now removed the addresses of this one, so they are told again (RFC 6762, section 14).</summary>
+    /// <summary>
+    /// Two cards are in the same network. The others replace the addresses of this one by those of the other one, and forget what the other one takes back, so they are told again what is still there (RFC 6762, sections 10.1, 10.2 and 14).
+    /// </summary>
     private bool ReceiveFromOwnCard(DnsMessage message, long now)
     {
-        if (Machine is not { IsOwned: true } machine) return false;
+        var isPlanned = false;
         foreach (var record in message.Records)
         {
-            if (record.Type is not (DnsType.A or DnsType.Aaaa) || !record.Name.Equals(machine.Name) || record.Ttl == 0) continue;
-            var isPlanned = false;
-            foreach (var set in machine.Unique)
+            if (!TryFindName(record.Name, out var entry)) continue;
+            if (record.Type is DnsType.A or DnsType.Aaaa && entry.Claim is { IsMachine: true } machine)
             {
-                if (now - set.LastMulticast < Second) continue;
-                Schedule(set, now, now);
+                foreach (var set in machine.Unique)
+                {
+                    if (now - set.LastMulticast < Second) continue;
+                    Schedule(set, now, now);
+                    isPlanned = true;
+                }
+            }
+            else if (record.Ttl == 0 && FindSame(entry, record, out _) is { CanBeSent: true } same)
+            {
+                Announce(same, now);
                 isPlanned = true;
             }
-            return isPlanned;
         }
-        return false;
+        return isPlanned;
     }
 
     private bool ReceiveQuery(DnsMessage message, Peer source, bool isOnLink, long now)

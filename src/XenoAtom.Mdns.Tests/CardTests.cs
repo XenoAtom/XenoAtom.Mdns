@@ -395,6 +395,47 @@ public class CardTests
     }
 
     [TestMethod]
+    public void Card_in_the_same_network_corrects_what_the_other_one_says()
+    {
+        var machine = _network.CreateMachine("192.0.2.1/24");
+        machine.Plug("wlan0", _network.Cable, "192.0.2.2/24");
+        var (_, announcement) = machine.Announce("melody");
+        _network.Advance(60);
+        _network.Take();
+
+        // The new address replaces all older ones of the name (RFC 6762, sections 10.2 and 14).
+        machine.Plug("wlan0", _network.Cable, "192.0.2.2/24", "fe80::2/64");
+        _network.Advance(0.5);
+        CollectionAssert.Contains(TakeFromCable(), "melody.local A 120 192.0.2.1");
+        _network.Advance(60);
+        _network.Take();
+
+        // The goodbye for the last one does the same for those who do not look at the lifetime first.
+        machine.Plug("wlan0", _network.Cable, "fe80::2/64");
+        _network.Advance(0.5);
+        CollectionAssert.Contains(TakeFromCable(), "melody.local A 120 192.0.2.1");
+        _network.Advance(60);
+        _network.Take();
+        machine.Plug("wlan0", _network.Cable, "192.0.2.2/24");
+        _network.Advance(60);
+        _network.Take();
+
+        // The program takes one card out of its list, and it says goodbye. But the service is still there.
+        machine.Network.Update(machine.Network.Cards.Where(static card => card.Name == "eth0"));
+        _network.Advance(0.5);
+        var records = TakeFromCable();
+        string[] expected = ["melody.local A 120 192.0.2.1", "lab-pc._melody._tcp.local Srv 120 melody.local 7700", "lab-pc._melody._tcp.local Txt 4500 -", "_melody._tcp.local Ptr 4500 lab-pc._melody._tcp.local"];
+        CollectionAssert.IsSubsetOf(expected, records, string.Join('\n', records));
+        _network.Advance(10);
+        CollectionAssert.IsSubsetOf(expected, TakeFromCable(), "It is told again, because a message can be lost");
+        Assert.IsTrue(announcement.IsAnnounced);
+        _network.Advance(600);
+        Assert.IsEmpty(_network.Take());
+
+        string[] TakeFromCable() => [.. _network.Take().Where(static message => message.Socket!.CardName == "eth0").SelectMany(static message => Records(message.Bytes)).Select(static record => record[(record.IndexOf(' ') + 1)..])];
+    }
+
+    [TestMethod]
     public void Many_cards_in_the_same_network_are_no_conflict()
     {
         // Our own messages come back over each of the other cards, and many of them are on their way at the same moment.

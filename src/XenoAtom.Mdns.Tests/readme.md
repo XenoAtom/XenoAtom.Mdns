@@ -112,7 +112,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 8.4 | At most ten changes in a minute. | `Text_that_changes_often_is_announced_ten_times_in_a_minute` |
 | 9 | A conflict that is seen later: we ask again, and one of both gets another name. | `Other_data_for_our_name_is_a_conflict`, `Two_networks_are_connected_and_both_have_the_name`, `Two_networks_are_connected_and_only_simple_clients_ask`, `Hundred_machines_in_a_bad_network_get_names_of_their_own` |
 | 10 | 120 seconds for records with the name of a machine, 75 minutes for the others. | `WireInspector` |
-| 10.1 | A goodbye when we end. | `Responder_says_goodbye`, `Removed_service_says_goodbye_twice`, `Card_that_goes_while_the_socket_works_says_goodbye` |
+| 10.1 | A goodbye when we end. | `Responder_says_goodbye`, `Removed_service_says_goodbye_twice`, `Card_that_goes_while_the_socket_works_says_goodbye`, `Card_in_the_same_network_corrects_what_the_other_one_says` |
 | 10.1 | A record with a goodbye ends one second later, so that another machine that also has it can say so. | **Not done:** at once. Our browser keeps the services of each machine apart, so a goodbye ends only those of the one that has sent it: `Goodbye_that_arrives_counts_at_once` |
 | 10.2 | After an interruption, we ask first and then announce. | `Card_that_cannot_send_begins_again`, `Computer_that_has_slept_asks_again` |
 | 10.2 | All records with the same name and type are sent together. | `WireInspector`, `Many_addresses_are_all_told`, `Addresses_of_a_name_go_together` |
@@ -126,7 +126,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 11 | Answers count only when they come from this network. | `Other_answers_do_not_count`. A responder on Linux also accepts what was sent to the group from an address that does not fit, as the RFC wants it. On Windows it cannot see where a message was sent, and ignores these. |
 | 11 | No answer that the other one would ignore, because it is in another network. | `WireInspector`, `Asker_from_another_network_gets_no_direct_answer`, `Answer_that_waits_does_not_leave_the_network` |
 | 13, 21, 22.1 | Which names a system resolves with mDNS. | We resolve no names for others. |
-| 14 | A name is defended on all cards. | `Conflict_on_one_card_changes_the_name_on_all`, `Two_cards_in_the_same_network_are_no_conflict` |
+| 14 | A name is defended on all cards. | `Conflict_on_one_card_changes_the_name_on_all`, `Two_cards_in_the_same_network_are_no_conflict`, `Card_in_the_same_network_corrects_what_the_other_one_says` |
 | 15.1 | The port is shared with other programs. | `Two_responders_share_the_port` |
 | 16 | Names are composed UTF-8 without a byte order mark. One that is there is a character like others. | `Service_name_is_normalized`, `Service_refuses_half_a_character`, `Names_keep_every_character` |
 | 17 | A record that does not fit into a packet goes alone. Large records should be avoided. | `WireInspector`, `Large_record_goes_alone`, `Text_that_does_not_fit_is_left_out_of_the_question`, `Service_refuses_a_text` |
