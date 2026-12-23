@@ -118,7 +118,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         AskAll(now);
         _lastRound = now;
         _nextRound = now + core.GetRoundDelay(_roundCount++);
-        if (core.IsWatching) _others.Clear(); // Those that are still wanted come back with the next question.
+        _others.Clear(); // Those that are still wanted come back with the next question.
         foreach (var sender in _senders.Values)
         {
             foreach (var service in sender.Services)

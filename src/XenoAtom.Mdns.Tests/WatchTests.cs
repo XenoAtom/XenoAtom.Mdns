@@ -340,11 +340,45 @@ public class WatchTests
             DnsType.Aaaa => [A("x", "2001:db8::1")],
             DnsType.A when ++questions % 3 == 0 => [A("x", "192.0.2.9")],
             _ => [],
-        });
+        }, delay: 0.5);
         using var watch = Watch();
         Follow(watch, 30);
         Assert.IsEmpty(Follow(watch, 300));
         Assert.IsGreaterThan(90, questions);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Text_and_addresses_stay_when_they_are_lost_for_a_whole_round(bool hasIPv6)
+    {
+        var (addresses, texts) = (0, 0);
+        Respond(question => question.Type switch
+        {
+            DnsType.Ptr => [Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", "x", 80)],
+            DnsType.Txt when texts++ % 5 == 0 => [Txt($"a.{Type}", "n=1")],
+            DnsType.A when addresses++ % 5 == 0 => hasIPv6 ? [A("x", "192.0.2.9"), A("x", "2001:db8::9")] : [A("x", "192.0.2.9")],
+            _ => [],
+        });
+        using var watch = Watch();
+        Assert.AreEqual(hasIPv6 ? "a n=1 2001:db8::9" : "a n=1", Follow(watch, 300).Single().List);
+        Assert.IsTrue(addresses > 70 && texts > 70);
+    }
+
+    [TestMethod]
+    public void Text_that_is_never_there_is_asked_for_once_in_a_round()
+    {
+        var questions = 0;
+        Respond(question =>
+        {
+            if (question.Type == DnsType.Txt) questions++;
+            return question.Type == DnsType.Ptr ? [Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", "x", 80), A("x", "192.0.2.9")] : [];
+        });
+        using var watch = Watch();
+        _network.Advance(60);
+        questions = 0;
+        _network.Advance(100);
+        Assert.AreEqual(10, questions);
     }
 
     [TestMethod]
@@ -455,6 +489,36 @@ public class WatchTests
         Assert.AreEqual(expected, Follow(second, 5, Show).Single().List);
 
         static string Show(MdnsInstance instance) => $"{instance.HostName}:{instance.Port} {instance.Text.Single()}";
+    }
+
+    [TestMethod]
+    [DoNotParallelize] // It measures the memory of the process.
+    public void Hosts_that_are_asked_for_need_no_memory()
+    {
+        // A stranger tells the same service again and again, each time on another host. No round begins meanwhile.
+        _network.IsRecording = false;
+        Peer target = default;
+        ushort id = 0;
+        _network.Sent += message =>
+        {
+            if (message.Socket is not null) (target, id) = (message.Source, (ushort)((message.Bytes[0] << 8) | message.Bytes[1]));
+        };
+        using var watch = Watch(3600);
+        _network.Advance(1024);
+        Change(1100);
+        var before = GC.GetTotalMemory(forceFullCollection: true);
+        Change(8000);
+        Assert.IsLessThan(500_000, GC.GetTotalMemory(forceFullCollection: true) - before);
+
+        void Change(int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                _network.Send("192.0.2.9", 5353, Answer(id, [(Type, DnsType.Ptr)], Ptr(Type, $"a.{Type}", ttl: 0)), "192.0.2.50", target.Port);
+                _network.Send("192.0.2.9", 5353, Answer(id, [(Type, DnsType.Ptr)], Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", $"host-{count}-{i}", 80), Txt($"a.{Type}")), "192.0.2.50", target.Port);
+                _network.Advance(0.05);
+            }
+        }
     }
 
     [TestMethod]

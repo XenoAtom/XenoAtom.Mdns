@@ -89,11 +89,11 @@ internal sealed class FoundHost(DnsName name)
     /// <summary>What the one that has told the service says.</summary>
     internal FoundAddresses Own { get; } = new();
 
-    /// <summary>What others say. It is only asked for and only counts when <see cref="Own"/> is empty.</summary>
+    /// <summary>What others say. It is asked for when <see cref="Own"/> is empty, and forgotten when it is not any more.</summary>
     internal FoundAddresses? Others { get; set; }
 
     /// <summary>Gets the addresses that count.</summary>
-    internal FoundAddresses Addresses => Own.HasAny ? Own : Others ?? Own;
+    internal FoundAddresses Addresses => Others ?? Own;
 }
 
 /// <summary>The addresses of a machine.</summary>
@@ -108,7 +108,7 @@ internal sealed class FoundAddresses
     internal IEnumerable<Peer> All => IPv4.Items.Concat(IPv6.Items);
 
     /// <summary>When they were asked for the last time.</summary>
-    internal long LastQuestion { get; private set; } = -TimeSpan.TicksPerSecond;
+    internal long LastQuestion { get; private set; }
 
     internal void OnAsked(long now)
     {

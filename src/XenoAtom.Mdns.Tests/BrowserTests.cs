@@ -201,6 +201,7 @@ public class BrowserTests
     [DataRow(1, 3, 150)]
     [DataRow(3, 1, 50)]
     [DataRow(0, 0, 100)]
+    [DataRow(0, 1, 200)]
     [DataRow(0, 65535, 200)]
     public async Task Machines_with_the_same_priority_are_chosen_by_their_weight(int weight, int otherWeight, int expected)
     {
@@ -252,6 +253,53 @@ public class BrowserTests
         Respond("192.0.2.2", Ptr(Type, Service), Srv(Service, "x", 2), Txt(Service));
         Respond("192.0.2.66", static question => question.Type == DnsType.A ? [A("x", "192.0.2.66")] : []);
         Assert.AreEqual("192.0.2.1:1, 192.0.2.66:2", string.Join(", ", (await Find(1)).Select(static instance => $"{instance.Addresses.Single()}:{instance.Port}")));
+    }
+
+    [TestMethod]
+    public async Task Two_machines_can_tell_services_of_a_third_one()
+    {
+        Respond("192.0.2.1", Ptr(Type, $"a.{Type}"), Srv($"a.{Type}", "x", 80), Txt($"a.{Type}"));
+        Respond("192.0.2.2", Ptr(Type, $"b.{Type}"), Srv($"b.{Type}", "x", 80), Txt($"b.{Type}"));
+        Respond("192.0.2.9", static question => question.Type == DnsType.A ? [A("x", "192.0.2.9")] : []);
+        Assert.AreEqual("a 192.0.2.9, b 192.0.2.9", string.Join(", ", (await Find(0.3)).Select(static instance => $"{instance.Name} {instance.Addresses.Single()}")));
+    }
+
+    [TestMethod]
+    public async Task Another_machine_can_be_slow()
+    {
+        // Its answer comes after the next question for all.
+        Respond("192.0.2.1", Ptr(Type, Service), Srv(Service, "x", 80), Txt(Service));
+        _network.Sent += message =>
+        {
+            if (message.Socket is null || !Format(message.Bytes).Contains("? x.local A ", StringComparison.Ordinal) || !DnsMessage.TryRead(message.Bytes, out var question)) return;
+            var bytes = Answer(question.Id, [("x", DnsType.A)], A("x", "192.0.2.9"));
+            _network.Time.Plan(TimeSpan.FromSeconds(1), () => _network.Send("192.0.2.9", 5353, bytes, "192.0.2.50", message.Source.Port));
+        };
+        Assert.HasCount(1, await Find(1.5));
+    }
+
+    [TestMethod]
+    public async Task What_others_have_said_in_another_network_does_not_count()
+    {
+        var isThere = true;
+        Respond("192.0.2.1", Ptr(Type, Service), Srv(Service, "x", 80), Txt(Service));
+        Respond("192.0.2.9", question => isThere && question.Type == DnsType.A ? [A("x", "192.0.2.9")] : []);
+        var search = Pc.CreateBrowser().FindAsync(Type, TimeSpan.FromSeconds(3));
+        _network.Advance(0.5);
+        isThere = false;
+        Pc.Plug("eth0", _network.Cable, "192.0.2.51/24");
+        _network.Sent += message =>
+        {
+            if (message.Source.ToAddress().ToString() == "192.0.2.51" && message.Socket is not null && DnsMessage.TryRead(message.Bytes, out var question)) _network.Send("192.0.2.1", 5353, Answer(question.Id, [(Type, DnsType.Ptr)], Ptr(Type, Service), Srv(Service, "x", 80), Txt(Service)), "192.0.2.51", message.Source.Port);
+        };
+        Assert.IsEmpty(await _network.Time.FinishAsync(search, 2.5));
+    }
+
+    [TestMethod]
+    public async Task Address_with_a_goodbye_is_none()
+    {
+        Respond("192.0.2.1", Ptr(Type, Service), Srv(Service, "x", 80), Txt(Service), A("x", "192.0.2.1", ttl: 0));
+        Assert.IsEmpty(await Find(1));
     }
 
     [TestMethod]
