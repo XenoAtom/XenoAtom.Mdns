@@ -752,22 +752,21 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
                 _conflicts.Add(claim);
             }
         }
-        var time = _conflicts.Count > 0 ? GetFirstProbeTime(now) : now;
+        if (_conflicts.Count == 0) return isChanged;
+
+        // All of them count before the next question is planned, because it has to wait when there are too many.
         foreach (var claim in _conflicts)
         {
-            isChanged = true;
-            if (claim.State == ClaimState.Probing)
-            {
-                core.OnConflict(this, claim, now);
-            }
-            else
-            {
-                // Both had the name, for example because two networks were connected. We ask again, and see who keeps it (RFC 6762, section 9).
-                core.CountConflict(now);
-                SetWaiting(claim, time);
-            }
+            if (claim.IsOwned) core.CountConflict(now);
         }
-        return isChanged;
+        var time = GetFirstProbeTime(now);
+        foreach (var claim in _conflicts)
+        {
+            // Both had the name, for example because two networks were connected. We ask again, and see who keeps it (RFC 6762, section 9).
+            if (claim.IsOwned) SetWaiting(claim, time);
+            else core.OnConflict(this, claim, now);
+        }
+        return true;
     }
 
     private static bool IsTypeOfClaim(CardClaim claim, DnsType type) => claim.IsMachine ? type is DnsType.A or DnsType.Aaaa : type is DnsType.Srv or DnsType.Txt;

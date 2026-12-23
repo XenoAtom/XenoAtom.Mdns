@@ -404,6 +404,32 @@ public class ConflictTests
         Assert.IsTrue(announcement.IsAnnounced);
         Assert.IsNull(responder.Problem);
         Assert.Contains("lab-pc (", announcement.Name);
+        var other = responder.Add(new MdnsService("other", "_melody._tcp", 1));
+        network.Advance(1.1);
+        Assert.IsTrue(other.IsAnnounced, "There is no reason to be slow any more");
+    }
+
+    [TestMethod]
+    public void Names_that_are_disputed_again_and_again_are_asked_for_rarely()
+    {
+        // The same for names that were ours already
+        var network = new TestNetwork();
+        var responder = network.CreateMachine("192.0.2.1/24").CreateResponder("melody");
+        for (var i = 0; i < 5; i++) responder.Add(new MdnsService($"service {i}", "_melody._tcp", 7700 + i));
+        responder.Start();
+        List<TimeSpan> questions = [];
+        network.Sent += message =>
+        {
+            if (message.Socket is null || !DnsMessage.TryRead(message.Bytes, out var read)) return;
+            if (!read.IsResponse && (questions.Count == 0 || network.Time.Now - questions[^1] > TimeSpan.FromSeconds(0.6))) questions.Add(network.Time.Now);
+            if (!read.IsResponse) return;
+            DnsRecord[] others = [.. Records(message.Bytes).Where(static record => record.StartsWith("Answer", StringComparison.Ordinal) && record.Contains(" Srv ", StringComparison.Ordinal)).Select(static record => Srv(record[7..record.IndexOf(".local", StringComparison.Ordinal)], "other", 1))];
+            if (others.Length > 0) network.Time.Plan(TimeSpan.FromMilliseconds(100), () => network.Send("192.0.2.66", 5353, Answer(others)));
+        };
+        network.Advance(60);
+        var pauses = questions.Zip(questions[1..]).Select(static pair => (pair.Second - pair.First).TotalSeconds).ToArray();
+        Assert.IsGreaterThan(3, pauses.Count(static pause => pause >= 5), string.Join(' ', pauses));
+        Assert.IsLessThan(30, questions.Count, string.Join(' ', pauses));
     }
 
     [TestMethod]
