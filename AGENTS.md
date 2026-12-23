@@ -8,7 +8,7 @@ Paths/commands below are relative to this directory.
 
 - Library: `src/XenoAtom.Mdns/`. Public types are in its root. What only the library needs is internal, and in `Protocol/` and `Sockets/`.
 - Tests: `src/XenoAtom.Mdns.Tests/` (MSTest). Its `readme.md` has the table of all rules of both RFCs with their tests.
-- Checks against other implementations: `eng/`, run by hand
+- Checks against other implementations: `eng/interop/`, run by hand, see the `readme.md` of the tests
 - Sample: `samples/HelloMdns/`, also published with NativeAOT in the CI
 - Docs to keep in sync with behavior: `readme.md`, the docs under `doc/`, and the table of the rules
 
@@ -36,7 +36,7 @@ All tests must pass and docs must be updated before submitting.
 - A packet never causes an exception, an endless loop, or memory without a limit. The reader returns `false` for a broken message, and does not throw.
 - A number in a message never decides how much memory is taken.
 - Nothing is sent to an address outside of the network of a card, and a flood of questions does not lead to a flood of answers.
-- Who changes the reader or the rules for answers also runs the long fuzzing: see `src/XenoAtom.Mdns.Tests/readme.md`.
+- Who changes the reader or the rules for answers also runs the long fuzzing and the checks with other implementations: see `src/XenoAtom.Mdns.Tests/readme.md`.
 
 ## Tests
 

@@ -202,6 +202,21 @@ public class DnsMessageTests
     }
 
     [TestMethod]
+    [DataRow("0000000000010000000200001342c3bc726f20322e3120e68993e58db0e69cba095f6d646e7374657374045f746370056c6f63616c0000ff0001c00c002100010000007800130000000004d20a61766168692d686f7374c02fc00c0010000100001194001003613d310b623d74776f20776f726473",
+        @"Authority Büro 2\.1 打印机._mdnstest._tcp.local Srv 120 avahi-host.local 1234; Authority Büro 2\.1 打印机._mdnstest._tcp.local Txt 4500 |a=1|b=two words", DisplayName = "Avahi asks whether a name is free")]
+    [DataRow("0d3d84000001000500000000095f6d646e7374657374045f746370056c6f63616c00000c0001c00c000c00010000000a00161342c3bc726f20322e3120e68993e58db0e69cbac00cc032001000010000000a001003613d310b623d74776f20776f726473c032002100010000000a00130000000004d20a61766168692d686f7374c01bc076001c00010000000a0010fe8000000000000004962bfffec0a5a2c076000100010000000a0004c0000202",
+        @"Answer _mdnstest._tcp.local Ptr 10 Büro 2\.1 打印机._mdnstest._tcp.local; Answer Büro 2\.1 打印机._mdnstest._tcp.local Txt 10 |a=1|b=two words; Answer Büro 2\.1 打印机._mdnstest._tcp.local Srv 10 avahi-host.local 1234; Answer avahi-host.local Aaaa 10 fe80::496:2bff:fec0:a5a2; Answer avahi-host.local A 10 192.0.2.2", DisplayName = "Avahi answers directly")]
+    [DataRow("000084000000000400000000095f7365727669636573075f646e732d7364045f756470056c6f63616c00000c0001000000000011095f6d646e7374657374045f746370c023c034000c00010000000000161342c3bc726f20322e3120e68993e58db0e69cbac034c051002180010000000000130000000004d20a61766168692d686f7374c023c0510010800100000000001003613d310b623d74776f20776f726473",
+        @"Answer _services._dns-sd._udp.local Ptr 0 _mdnstest._tcp.local; Answer _mdnstest._tcp.local Ptr 0 Büro 2\.1 打印机._mdnstest._tcp.local; Answer Büro 2\.1 打印机._mdnstest._tcp.local Srv 0 avahi-host.local 1234; Answer Büro 2\.1 打印机._mdnstest._tcp.local Txt 0 |a=1|b=two words", DisplayName = "Avahi says goodbye")]
+    [DataRow("b1ad84000001000100000004095f6d646e7374657374045f746370056c6f63616c00000c0001c00c000c0001000011940009066c61622d7063c00cc0320010000100001194000403613d3106707974686f6ec01b00010001000000780004c0000202c032002100010000007800080000000004d2c04bc032002f000100000078000ac0320000000400000008",
+        "Answer _mdnstest._tcp.local Ptr 4500 lab-pc._mdnstest._tcp.local; Additional lab-pc._mdnstest._tcp.local Txt 4500 |a=1; Additional python.local A 120 192.0.2.2; Additional lab-pc._mdnstest._tcp.local Srv 120 python.local 1234; Additional lab-pc._mdnstest._tcp.local Nsec 120 13+44", DisplayName = "python-zeroconf answers directly")]
+    public void Messages_of_others_are_read(string bytes, string expected)
+    {
+        // Recorded in the isolated network of eng/interop/run.sh, from Avahi 0.8 and python-zeroconf 0.74.0. The last one has a list of types with an empty block in front, which RFC 4034 does not allow.
+        Assert.AreEqual(expected, string.Join("; ", MessageText.Records(Hex(bytes))));
+    }
+
+    [TestMethod]
     [DataRow("0000 0000 0000 0000 0000", DisplayName = "Shorter than the header")]
     [DataRow("0000 0000 FFFF 0000 0000 0000", DisplayName = "Questions that are not there")]
     [DataRow("0000 8400 0000 FFFF FFFF FFFF", DisplayName = "Records that are not there")]

@@ -56,7 +56,7 @@ What is different from the first idea of this API:
 | :--- | :--- |
 | `DnsMessage` | Reads and writes a message in spans, with compressed names. `A`, `AAAA`, `PTR`, `SRV`, `TXT`, `NSEC`; an unknown record is kept as bytes or skipped. |
 | `MdnsResponder` | Asks first whether a name is free, and takes another one when it is not. Announces, answers, and says goodbye. Knows which name it has in the end. |
-| `MdnsBrowser` | Asks from a free port and wants direct answers, so it works beside the mDNS service of Windows and needs no open port. Merges the answers of all network cards. |
+| `MdnsBrowser` | Asks from a free port and wants direct answers, so it works beside the mDNS service of Windows and needs no open port in its firewall. Merges the answers of all network cards. |
 | The network | Which cards there are comes from the system, or from the program: a service in a sandbox may not look itself. Cards come and go while it runs. |
 
 **The rules of RFC 6762 that are often forgotten:**
@@ -83,8 +83,8 @@ What is different from the first idea of this API:
 - [x] 2. **`DnsMessage`,** with its tests and the fuzzer.
 - [x] 3. **A network in memory** for the tests: many machines and cards, with loss, doubled packets, wrong order and delay, and with a clock of the test.
 - [x] 4. **The responder and the browser** on it, rule by rule.
-- [ ] 5. **The real network:** sockets on Windows and Linux, cards that come and go, both IP versions.
-- [ ] 6. **Tests with the others,** in the table below.
+- [x] 5. **The real network:** sockets on Windows and Linux, cards that come and go, both IP versions.
+- [x] 6. **Tests with the others,** in the table below.
 - [ ] 7. **Documents:** `readme.md`, `doc/`, and a small sample in `samples/` that lists and announces.
 - [ ] 8. **The logo:** `img/XenoAtom.Mdns.svg`, drawn by hand, and the PNG that is exported from it, for the package and the readme. One idea: something calls out in a network and its neighbours find it, without a center. It is looked at with 512, 128, 64, 32 and 16 pixels, on white and on dark, after two or three different ideas.
 - [ ] 9. **Used by Melody** from the folder beside it, in its VMs. What this shows is corrected here.
@@ -96,13 +96,13 @@ What is different from the first idea of this API:
 - [ ] **Fuzzing:** a short run with fixed seeds in each test run, and one of at least 30 minutes before the report. Reading never throws, never hangs, and takes no more memory than its limits allow. Reading what was written gives the same.
 - [ ] **Bad networks:** 100 machines, 20 % loss, doubled packets and wrong order. In the end, all machines see the same, and no two have the same name.
 - [ ] **A long time:** 30 days on the clock of the test, with machines that come and go. The memory does not grow, and the traffic stays within the RFC.
-- [ ] **The other implementations,** in both directions, meaning they find us and we find them:
+- [x] **The other implementations,** in both directions, meaning they find us and we find them:
 
 | Other side | Where |
 | :--- | :--- |
-| Avahi | Linux, in a network namespace of its own |
-| `systemd-resolved` or `python-zeroconf` | The same |
-| The mDNS service of Windows (`DnsServiceBrowse`, `Resolve-DnsName`) | Windows, by hand |
+| Avahi 0.8 | Linux, in a network namespace of its own: `eng/interop/run.sh` |
+| `python-zeroconf` 0.74.0 | The same |
+| The mDNS service of Windows 10.0.26300 (`DnsServiceBrowse`, `Resolve-DnsName`) | Windows, by hand: `eng/interop/Windows.cs` |
 | Two of our own on one machine, beside one of the others | Both |
 
 - [ ] Works with NativeAOT and trimming, without warnings. The CI publishes the sample with NativeAOT and runs it.

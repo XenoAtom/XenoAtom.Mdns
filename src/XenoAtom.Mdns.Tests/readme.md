@@ -18,6 +18,17 @@ A normal run takes the same few seeds each time. Two variables of the environmen
 
 They use at most 4 processors at the same time. Who changes how a message is read or answered runs `dotnet test -c Release --filter FuzzTests` for at least 30 minutes.
 
+## Checks with other implementations
+
+They are run by hand, because each one needs a certain computer. Who changes what is asked, answered or announced runs both of them. They take about a minute, and each line of their output is one check.
+
+| Program | Checks | Needs |
+| :--- | :--- | :--- |
+| `eng/interop/run.sh` | Avahi and python-zeroconf find us, and we find them: both IP versions, names that are taken, cables and cards that come and go, two of ours beside Avahi on one machine, and a strict firewall. All of it is in network namespaces of its own. | Linux with `apk`, such as Alpine in WSL, and root |
+| `eng/interop/Windows.cs` | The same with the mDNS service of Windows, over the virtual card between Windows and WSL. | Windows with WSL |
+
+The last run was with Avahi 0.8, python-zeroconf 0.74.0 and Windows 10.0.26300, and all checks passed.
+
 ## The rules of RFC 6762 (mDNS)
 
 Each rule that uses MUST or SHOULD is here, with the tests that check it. `RuleTableTests` checks that these tests exist. `WireInspector` means that it is checked for **every message** that the library sends in any test with the network in memory, also in the random ones.
