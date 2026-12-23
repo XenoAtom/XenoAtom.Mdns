@@ -82,7 +82,7 @@ public sealed class MdnsService
     /// <summary>Checks a name that is one part of a full name, and gets it in the normalized form.</summary>
     internal static string CheckLabel(string label, string parameter)
     {
-        if (label.AsSpan().ContainsAnyInRange('\0', '\x1F') || label.Contains('\x7F')) throw new ArgumentException("A name cannot have control characters.", parameter);
+        if (label.Any(char.IsControl)) throw new ArgumentException("A name cannot have control characters.", parameter);
         try
         {
             s_strictUtf8.GetByteCount(label);

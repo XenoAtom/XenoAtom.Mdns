@@ -20,6 +20,7 @@ public class ApiTests
     [TestMethod]
     [DataRow("a\nb", "control")]
     [DataRow("a\u007fb", "control")]
+    [DataRow("a\u0085b", "control")]
     [DataRow("1234567890123456789012345678901234567890123456789012345678901234", "64 bytes")]
     [DataRow("ééééééééééééééééééééééééééééééééé", "66 bytes")]
     public void Service_refuses_a_name(string name, string reason)
@@ -106,11 +107,22 @@ public class ApiTests
     [TestMethod]
     public void Instance_finds_a_key()
     {
-        var instance = new MdnsInstance { Name = "a\u001b[2J", Type = "_http._tcp", HostName = "a.local", Port = 80, Addresses = [IPAddress.Parse("fe80::1%3")], Text = [new("Key", "1"), new("key", "2"), new("empty", ""), new("none")] };
+        var instance = new MdnsInstance { Name = "a", Type = "_http._tcp", HostName = "a.local", Port = 80, Addresses = [IPAddress.Parse("fe80::1%3")], Text = [new("Key", "1"), new("key", "2"), new("empty", ""), new("none")] };
         Assert.AreEqual("1", instance.GetText("KEY"));
         Assert.AreEqual("", instance.GetText("empty"));
         Assert.IsNull(instance.GetText("none"));
         Assert.IsNull(instance.GetText("missing"));
+    }
+
+    [TestMethod]
+    [DataRow('\u001b')]
+    [DataRow('\u0085', DisplayName = "A new line, from the second block of control characters")]
+    [DataRow('\u2028', DisplayName = "A new line")]
+    [DataRow('\u202e', DisplayName = "What follows is written from right to left")]
+    [DataRow('\u2066', DisplayName = "The same for a part of the text")]
+    public void Instance_in_a_log_controls_nothing(char c)
+    {
+        var instance = new MdnsInstance { Name = $"a{c}[2J", Type = "_http._tcp", HostName = "a.local", Port = 80, Addresses = [IPAddress.Parse("fe80::1%3")] };
         Assert.AreEqual("a\uFFFD[2J._http._tcp at [fe80::1%3]:80", instance.ToString());
     }
 

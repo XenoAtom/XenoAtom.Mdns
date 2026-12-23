@@ -11,7 +11,7 @@ namespace XenoAtom.Mdns;
 /// </summary>
 /// <remarks>
 /// <para><b>It proves nothing.</b> Every machine in the network can claim every name. A program that connects has to check who is there, for example with a key or a certificate.</para>
-/// <para><b>All of it was written by a stranger.</b> The name and the text can contain any character except ASCII control characters in the name. Clean them before you show them, first of all in a terminal.</para>
+/// <para><b>All of it was written by a stranger.</b> The name and the text can contain any character except control characters in the name. Clean them before you show them, first of all in a terminal.</para>
 /// </remarks>
 public sealed class MdnsInstance
 {
@@ -48,14 +48,17 @@ public sealed class MdnsInstance
         return null;
     }
 
-    /// <summary>Gets a text for a log, such as <c>lab-pc._http._tcp at 192.168.1.50:8080</c>. Control characters are replaced.</summary>
+    /// <summary>Gets a text for a log, such as <c>lab-pc._http._tcp at 192.168.1.50:8080</c>. Control characters are replaced, and those that begin a new line or change the direction of the text.</summary>
     /// <returns>The name, the type, the first address and the port.</returns>
     public override string ToString()
     {
         var text = $"{Name}.{Type} at {(Addresses.Count > 0 ? new IPEndPoint(Addresses[0], Port).ToString() : $"{HostName}:{Port}")}";
         return string.Create(text.Length, text, static (span, text) =>
         {
-            for (var i = 0; i < span.Length; i++) span[i] = char.IsControl(text[i]) ? '\uFFFD' : text[i];
+            for (var i = 0; i < span.Length; i++) span[i] = IsHarmless(text[i]) ? text[i] : '\uFFFD';
         });
     }
+
+    private static bool IsHarmless(char c)
+        => !char.IsControl(c) && c is not ('\u2028' or '\u2029' or '\u061C' or '\u200E' or '\u200F' or (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069'));
 }
