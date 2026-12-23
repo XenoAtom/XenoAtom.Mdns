@@ -374,7 +374,8 @@ public class ChangeTests
             Task.Run(() => announcement.SetText([new("a", "2")])).Wait();
             responder.DisposeAsync().AsTask().ContinueWith(_ => done.TrySetResult(), TaskScheduler.Default);
         };
-        await _network.Time.AdvanceUntilAsync(done.Task, TimeSpan.FromSeconds(10));
+        // The clock goes on while the event runs on its own thread: between any two of its lines, everything that is planned can happen.
+        await _network.Time.AdvanceUntilAsync(done.Task, TimeSpan.FromMinutes(1));
         AssertNothingIsLeft();
     }
 
