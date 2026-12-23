@@ -39,7 +39,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 
 | Section | Rule | Test, or why not |
 | :--- | :--- | :--- |
-| 2, 8.1 | A name is only used after asking whether it is free. | `WireInspector`, `Nothing_is_answered_before_the_name_is_ours` |
+| 2, 8.1 | A name is only used after asking whether it is free. | `WireInspector`, `Nothing_is_answered_before_the_name_is_ours`, `Service_does_not_point_to_a_machine_whose_name_is_not_ours` |
 | 2 | Several machines may answer for the same name when their records are the same. | `Our_records_from_another_one_are_no_conflict`, `Same_records_are_no_conflict` |
 | 3 | A machine that loses its name stops to use it, and takes another one. | `Name_that_is_taken_becomes_the_next_one`, `Other_data_for_our_name_is_a_conflict` |
 | 3, 4 | Questions for `.local` and for the addresses of a cable go to the group. | `WireInspector`. We ask for nothing else. |
@@ -72,10 +72,10 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 6 | Answers go to the group, except for those who want or need a direct one. | `WireInspector` |
 | 6 | Direct answers count only when they belong to a question that was asked not long ago. | `Other_answers_do_not_count`, `Late_answer_does_not_count`. We wait for 5 seconds instead of the 2 of the example, for slow machines. On Linux, a responder gets no direct answers. On Windows it cannot tell them from the others, and takes them as if all had heard them. |
 | 6 | The group gets each record at most once in a second. | `WireInspector`, `Record_is_sent_once_in_a_second`, `One_who_disputes_our_records_does_not_make_us_loud` |
-| 6, 8.1 | Who asks whether our name is free gets a quick answer. | `Name_is_defended_after_a_quarter_of_a_second`, `Machine_that_starts_with_the_same_name_hears_it_before_its_second_question` |
+| 6, 8.1 | Who asks whether our name is free gets a quick answer. | `Name_is_defended_after_a_quarter_of_a_second`, `Machine_that_starts_with_the_same_name_hears_it_before_its_second_question`, `One_who_wants_several_names_hears_at_once_that_one_is_ours`. Who wants another name does not: `Question_with_other_wishes_is_no_question_for_our_name` |
 | 6.1 | The record that lists the types (NSEC) has the short form, with the own name, and without itself. | `WireInspector`, `Types_are_written_as_bits` |
 | 6.1 | A type above 255 does not fit into the short form. | We have no record with such a type. |
-| 6.1 | An NSEC record with another next name is not refused, and one that cannot be read does not make the message invalid. | `List_of_types_that_nobody_understands_is_only_another_one` |
+| 6.1 | An NSEC record with another next name is not refused, and one that cannot be read does not make the message invalid. | `List_of_types_that_nobody_understands_is_only_another_one`, `List_with_more_types_than_ours_is_another_one` |
 | 6.1 | Its lifetime is the one that the missing record would have. | `WireInspector` |
 | 6.1 | We only say that there is no record when the name is ours. | `WireInspector`, `What_we_do_not_know_is_not_answered` |
 | 6.2, 14 | An answer has all addresses of the card where it is sent, and none of another one. | `WireInspector`, `Each_network_gets_the_addresses_of_its_card`, `All_addresses_are_sent_when_one_is_missing`, `Many_addresses_are_all_told` |
@@ -85,7 +85,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 6.4 | Several answers go together in one message, which can wait up to 500 ms for it. | `Answers_for_several_go_together`. Each one waits only for its random time, and takes along all others that wait. |
 | 6.5 | A question for all types gets all records. | `Question_for_all_types_gets_all_records` |
 | 6.6 | Another one sends our record with a lifetime that is too short: we send it again. | `Record_with_a_short_life_is_announced_again` |
-| 6.7 | A simple client gets a conventional direct answer, with its number and its question, without the cache-flush bit, and with a lifetime of at most 10 seconds. | `WireInspector`, `Simple_client_gets_a_conventional_answer` |
+| 6.7 | A simple client gets a conventional direct answer, with its number and its question, without the cache-flush bit, and with a lifetime of at most 10 seconds. | `WireInspector`, `Simple_client_gets_a_conventional_answer`. We answer and repeat at most 10 questions, and only those that fit into 512 bytes: `Many_questions_of_a_simple_client_are_not_all_answered`, `Long_questions_of_a_simple_client_leave_room_for_the_answer` |
 | 7.1 | What the asker knows is not sent, unless half of its lifetime is over. | `Record_that_the_asker_knows_is_left_out`, `Other_records_do_not_suppress_the_answer` |
 | 7.1 | What others say that they know is not remembered. | We remember nothing of others: `What_does_not_concern_us_needs_no_memory` |
 | 7.2 | A list of known answers can come in several messages, and each one gives more time. | `Known_records_can_come_in_several_messages`, `Asker_that_never_ends_gets_its_answer` |
@@ -97,14 +97,14 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 
 | Section | Rule | Test, or why not |
 | :--- | :--- | :--- |
-| 8 | We ask and announce again after the start, after sleep, and when the network can have changed. | `Card_that_comes_later_is_used`, `Card_in_another_network_asks_again`, `Card_that_cannot_send_begins_again`, `Computer_that_has_slept_asks_again`, `Clock_stands_still_while_the_computer_sleeps` |
+| 8 | We ask and announce again after the start, after sleep, and when the network can have changed. | `Card_that_comes_later_is_used`, `Card_in_another_network_asks_again`, `Card_that_cannot_send_begins_again`, `Computer_that_has_slept_asks_again`, `Clock_stands_still_while_the_computer_sleeps`. After sleep, we begin with the first message that arrives. As long as nobody says anything, nobody needs our name. |
 | 8.1 | Three questions with 250 ms between them, for all types of the name. | `WireInspector`, `Start_asks_three_times_and_announces_three_times`, `First_question_waits_for_a_random_time` |
 | 8.1 | These questions want a direct answer. | **Not done:** several programs share the port, and on Linux a direct answer reaches only one of them. That is often not the one that has asked, and it would not hear that the name is taken. Without the bit, the answer goes to all. |
 | 8.1 | What we know from before does not count, and neither does an answer that came before the first question. | `Answer_before_the_first_question_does_not_count` |
 | 8.1 | Any record with this name is a conflict. The one who has it keeps it, and we take another one. | `Any_record_with_the_name_is_a_conflict`, `Name_that_is_taken_becomes_the_next_one` |
 | 8.1 | After fifteen conflicts in ten seconds, at least five seconds between two attempts. | `After_many_conflicts_the_questions_become_rare`, `One_who_claims_every_name_does_not_stop_us` |
 | 8.1 | No question when the name cannot be in use, or for a proxy. | We never know that, and are no proxy. |
-| 8.2 | Two machines ask at the same moment: the records are compared without compressed names, and one of them wins. | `Records_are_compared_as_in_the_standard`, `One_of_two_questions_wins`, `Address_of_ours_in_the_question_of_another_machine_counts_too`, `Two_machines_that_start_at_the_same_moment_get_two_names` |
+| 8.2 | Two machines ask at the same moment: the records are compared without compressed names, and one of them wins. | `Records_are_compared_as_in_the_standard`, `One_of_two_questions_wins`, `Address_of_ours_in_the_question_of_another_machine_counts_too`, `Question_from_another_port_does_not_take_the_name`, `Question_of_a_machine_with_many_addresses_has_those_that_fit`, `Two_machines_that_start_at_the_same_moment_get_two_names` |
 | 8.3 | All records are announced at least twice, one second apart. | `Start_asks_three_times_and_announces_three_times`, `Service_that_is_added_later_is_asked_for_alone` |
 | 8.3 | No announcement without a reason, and never regularly. | `Nothing_happens_when_nobody_asks`, `Same_cards_change_nothing` |
 | 8.4 | New data is announced again. | `New_text_is_announced_without_a_question`, `New_address_is_announced_and_the_name_stays` |
@@ -115,7 +115,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | 10.1 | A goodbye when we end. | `Responder_says_goodbye`, `Removed_service_says_goodbye_twice`, `Card_that_goes_while_the_socket_works_says_goodbye` |
 | 10.1 | A record with a goodbye ends one second later, so that another machine that also has it can say so. | **Not done:** at once. Our browser keeps the services of each machine apart, so a goodbye ends only those of the one that has sent it: `Goodbye_that_arrives_counts_at_once` |
 | 10.2 | After an interruption, we ask first and then announce. | `Card_that_cannot_send_begins_again`, `Computer_that_has_slept_asks_again` |
-| 10.2 | All records with the same name and type are sent together. | `WireInspector`, `Many_addresses_are_all_told` |
+| 10.2 | All records with the same name and type are sent together. | `WireInspector`, `Many_addresses_are_all_told`, `Addresses_of_a_name_go_together` |
 | 10.2 | The cache-flush bit is on all records that only we have, and never on shared ones, in questions, or for simple clients. | `WireInspector` |
 
 ### Networks and messages
@@ -124,7 +124,7 @@ A row that begins with **Not done** says why. In these rows, "our browser" is on
 | :--- | :--- | :--- |
 | 11 | All messages are sent with a TTL of 255. | `Messages_have_the_largest_lifetime` |
 | 11 | Answers count only when they come from this network. | `Other_answers_do_not_count`. A responder on Linux also accepts what was sent to the group from an address that does not fit, as the RFC wants it. On Windows it cannot see where a message was sent, and ignores these. |
-| 11 | No answer that the other one would ignore, because it is in another network. | `WireInspector`, `Asker_from_another_network_gets_no_direct_answer` |
+| 11 | No answer that the other one would ignore, because it is in another network. | `WireInspector`, `Asker_from_another_network_gets_no_direct_answer`, `Answer_that_waits_does_not_leave_the_network` |
 | 13, 21, 22.1 | Which names a system resolves with mDNS. | We resolve no names for others. |
 | 14 | A name is defended on all cards. | `Conflict_on_one_card_changes_the_name_on_all`, `Two_cards_in_the_same_network_are_no_conflict` |
 | 15.1 | The port is shared with other programs. | `Two_responders_share_the_port` |

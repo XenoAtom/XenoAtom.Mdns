@@ -35,7 +35,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     /// <summary>The records that a simple client did not ask for are only added up to the length that every DNS client can read.</summary>
     private const int LegacyLength = 512;
 
-    /// <summary>The questions of a simple client are repeated in the answer. It normally has one.</summary>
+    /// <summary>The questions of a simple client are repeated in the answer, so there must not be more than these, and they have to fit into <see cref="LegacyLength"/>. The others are not answered. It normally has one.</summary>
     private const int MaxLegacyQuestions = 10;
 
     /// <summary>How many answers wait at the same time. When there are more, they do not wait.</summary>
@@ -160,17 +160,21 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     /// <summary>Begins again with all names: the card was away, or was connected to another network.</summary>
     internal void Restart(long now)
     {
+        _pending.Clear();
         // One time for all names, so that one message asks for them.
         var time = GetFirstProbeTime(now);
         foreach (var claim in _claims) SetWaiting(claim, time);
     }
 
-    /// <summary>Says goodbye for all names. The card is not used after it.</summary>
-    internal void Close(long now)
+    /// <summary>Says goodbye. The card is not used after it.</summary>
+    /// <param name="now">The time.</param>
+    /// <param name="isLastLink">Whether the names are given back. Otherwise the card still has the other version of IP, and only the addresses of this one are gone: many machines keep one list for both.</param>
+    internal void Close(long now, bool isLastLink = true)
     {
         if (IsClosing) return;
         IsClosing = true;
-        foreach (var claim in _claims) Withdraw(claim, now, saysGoodbye: true);
+        foreach (var claim in _claims) Withdraw(claim, now, saysGoodbye: isLastLink);
+        if (!isLastLink && Machine is { } machine && machine.Find(IsIPv4 ? DnsType.A : DnsType.Aaaa) is { } addresses) SayGoodbye(machine, [addresses], now);
         _claims.Clear();
         _names.Clear();
         _pending.Clear();
@@ -246,6 +250,14 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         claim.IsAnnounced = false;
         claim.Next = time;
         foreach (var set in claim.All) Cancel(set);
+        if (claim.IsMachine)
+        {
+            // What points to it is announced again when the name is ours.
+            foreach (var other in _claims)
+            {
+                if (!other.IsMachine) Cancel(other.Find(DnsType.Srv)!);
+            }
+        }
         _namesChanged = true;
     }
 
@@ -342,7 +354,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
 
     private static RecordSet CreatePointer(CardClaim claim, DnsName name) => new(claim, DnsRecord.CreatePointer(name, ResponderCore.OtherTtl, claim.Name));
 
-    private RecordSet CreateService(CardClaim claim) => new(claim, DnsRecord.CreateService(claim.Name, ResponderCore.HostTtl, claim.Claim.Service!.Port, Machine!.Name));
+    private RecordSet CreateService(CardClaim claim) => new(claim, DnsRecord.CreateService(claim.Name, ResponderCore.HostTtl, claim.Claim.Service!.Port, Machine!.Name)) { Target = Machine };
 
     private static RecordSet CreateText(CardClaim claim) => new(claim, DnsRecord.CreateText(claim.Name, ResponderCore.OtherTtl, claim.Claim.Text));
 
@@ -544,27 +556,23 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     {
         var isLegacy = source.Port != Peer.MdnsPort;
         if (isLegacy && !isOnLink) return false; // The answer would leave the network.
-        var isProbe = message.AuthorityCount > 0;
-        var isChanged = isProbe && CompareProbes(message, now);
+        var stamp = core.NextStamp();
+        // Only a responder can have a name, and that one uses the port of mDNS.
+        var isChanged = !isLegacy && message.AuthorityCount > 0 && CompareProbes(message, stamp, now);
 
         // What is asked for
-        var stamp = core.NextStamp();
         _found.Clear();
         var isOnlyOurs = message.QuestionCount == 1;
-        var count = 0;
+        var left = isLegacy ? CountLegacyQuestions(message) : int.MaxValue;
         foreach (var question in message.Questions)
         {
-            if (isLegacy && ++count > MaxLegacyQuestions) break;
+            if (left-- == 0) break;
             if (question.Class is DnsClass.Internet or DnsClass.Any && TryFindName(question.Name, out var entry)) isOnlyOurs &= Find(entry, question, stamp);
             else isOnlyOurs = false;
         }
 
         // What the asker knows
-        if (message.AnswerCount > 0)
-        {
-            isChanged |= RemoveKnownFromPending(message, source, now);
-            if (_found.Count > 0) RemoveKnown(message);
-        }
+        if (message.AnswerCount > 0) isChanged |= RemoveKnown(message, source, stamp, now);
         if (_found.Count == 0) return isChanged;
 
         if (message.IsTruncated && _pending.Count < MaxPendingAnswers)
@@ -577,14 +585,15 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         // When nobody else can answer, nobody can answer at the same moment. Otherwise each one waits for another random time.
         var due = isOnlyOurs ? now : now + core.Random.Next(20, 121) * Millisecond;
         var earliest = isOnlyOurs ? now : now + 20 * Millisecond;
+        var isWanted = false;
         foreach (var set in _found)
         {
             set.WantsUnicast = isLegacy || (set.WantsUnicast && isOnLink);
-            if (isProbe && set.IsUnique && !isLegacy)
+            if (set.IsUnique && set.Owner!.ProbeStamp == stamp)
             {
                 // Another machine wants our name and decides soon. It is told in both ways, because each of them can be lost.
                 Schedule(set, now, now, 250 * Millisecond);
-                isChanged = true;
+                isWanted = isChanged = true;
             }
             else if (!set.WantsUnicast || (!isLegacy && !IsRecent(set, now)))
             {
@@ -595,9 +604,23 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         }
         _found.RemoveAll(static set => !set.WantsUnicast);
         if (_found.Count == 0) return isChanged;
-        if (isProbe || isOnlyOurs || _pending.Count >= MaxPendingAnswers) return SendAnswer(CreatePending(message, source, now), now) || isChanged;
+        if (isWanted || isOnlyOurs || _pending.Count >= MaxPendingAnswers) return SendAnswer(CreatePending(message, source, now), now) || isChanged;
         AddPending(message, source, due, isWaiting: false);
         return true;
+    }
+
+    /// <summary>Gets how many questions of a simple client are answered.</summary>
+    private int CountLegacyQuestions(DnsMessage message)
+    {
+        Span<byte> name = stackalloc byte[DnsName.MaxLength];
+        var writer = new DnsMessageWriter(core.Buffer, 0, limit: LegacyLength);
+        var count = 0;
+        foreach (var question in message.Questions)
+        {
+            if (count == MaxLegacyQuestions || !writer.TryWriteQuestion(name[..question.Name.CopyTo(name)], question.Type, question.Class)) break;
+            count++;
+        }
+        return count;
     }
 
     /// <summary>Gets whether the group got the records not long ago. Otherwise a direct answer goes to all instead (RFC 6762, section 5.4).</summary>
@@ -635,36 +658,32 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         _found.Add(set);
     }
 
-    /// <summary>Leaves out what the asker knows, and will know for some time (RFC 6762, section 7.1).</summary>
-    private void RemoveKnown(DnsMessage message)
+    /// <summary>Leaves out what the asker knows, and will know for some time (RFC 6762, section 7.1): of what it asks for now, and of what it asked for before when it said that more follows.</summary>
+    /// <returns>Whether an answer that waits has changed.</returns>
+    private bool RemoveKnown(DnsMessage message, Peer source, long stamp, long now)
     {
+        // Each record is looked for once, and not for each answer. A stranger decides how many there are of both.
         foreach (var record in message.Records)
         {
             if (record.Section != DnsSection.Answer) break;
-            if (record.Class != DnsClass.Internet || !TryFindName(record.Name, out _)) continue;
-            foreach (var set in _found)
+            if (record.Class != DnsClass.Internet || !TryFindName(record.Name, out var entry) || FindSame(entry, record, out var index) is not { } set || record.Ttl < set.Ttl / 2) continue;
+            if (set.Stamp != stamp)
             {
-                if (set.Type == record.Type && record.Ttl >= set.Ttl / 2 && record.Name.Equals(set.Name) && set.IndexOf(record) is >= 0 and var index) set.Known |= 1ul << index;
+                set.Stamp = stamp;
+                set.Known = 0;
             }
+            set.Known |= 1ul << index;
         }
         _found.RemoveAll(static set => set.IsKnown(set.Known));
-    }
 
-    private bool RemoveKnownFromPending(DnsMessage message, Peer source, long now)
-    {
         var isChanged = false;
         for (var i = _pending.Count - 1; i >= 0; i--)
         {
             var pending = _pending[i];
             if (!pending.IsWaiting || pending.Source != source) continue;
-            foreach (var record in message.Records)
+            foreach (ref var answer in CollectionsMarshal.AsSpan(pending.Answers))
             {
-                if (record.Section != DnsSection.Answer) break;
-                if (record.Class != DnsClass.Internet || !TryFindName(record.Name, out _)) continue;
-                foreach (ref var answer in CollectionsMarshal.AsSpan(pending.Answers))
-                {
-                    if (answer.Set.Type == record.Type && record.Ttl >= answer.Set.Ttl / 2 && record.Name.Equals(answer.Set.Name) && answer.Set.IndexOf(record) is >= 0 and var index) answer.Known |= 1ul << index;
-                }
+                if (answer.Set.Stamp == stamp) answer.Known |= answer.Set.Known;
             }
             pending.Answers.RemoveAll(static answer => answer.Set.IsKnown(answer.Known));
             isChanged = true;
@@ -674,13 +693,15 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         return isChanged;
     }
 
-    /// <summary>Another machine asks for a name for which we ask too.</summary>
-    private bool CompareProbes(DnsMessage message, long now)
+    /// <summary>Another machine asks whether names are free. When we ask for one of them too, one of both wins.</summary>
+    private bool CompareProbes(DnsMessage message, long stamp, long now)
     {
         _conflicts.Clear();
         foreach (var record in message.Records)
         {
-            if (record.Section != DnsSection.Authority || !TryFindName(record.Name, out var entry) || entry.Claim is not { State: ClaimState.Probing } claim) continue;
+            if (record.Section != DnsSection.Authority || !TryFindName(record.Name, out var entry) || entry.Claim is not { } claim) continue;
+            claim.ProbeStamp = stamp;
+            if (claim.State != ClaimState.Probing) continue;
             if (!_conflicts.Contains(claim))
             {
                 _conflicts.Add(claim);
@@ -712,25 +733,15 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         foreach (var record in message.Records)
         {
             if (record.Class != DnsClass.Internet || !TryFindName(record.Name, out var entry)) continue;
-            if (entry.Claim is { } claim)
+            // What we got in the state Waiting can be older than our question (RFC 6762, section 8.1).
+            if (entry.Claim is { State: ClaimState.Waiting }) continue;
+            if (FindSame(entry, record, out _) is { } set)
             {
-                switch (claim.State)
-                {
-                    case ClaimState.Waiting:
-                        break; // It can be older than our question (RFC 6762, section 8.1).
-                    case ClaimState.Probing:
-                        if (record.Ttl > 0 && !IsOurs(claim, record) && !_conflicts.Contains(claim)) _conflicts.Add(claim);
-                        break;
-                    default:
-                        if (claim.Find(record.Type) is { } set && set.IndexOf(record) >= 0) isChanged |= OnSameRecord(set, record, now);
-                        else if (record.Ttl > 0 && IsTypeOfClaim(claim, record.Type) && !IsOurs(claim, record) && !_conflicts.Contains(claim)) _conflicts.Add(claim);
-                        break;
-                }
-                continue;
+                isChanged |= OnSameRecord(set, record, now);
             }
-            foreach (var set in entry.Pointers)
+            else if (entry.Claim is { } claim && record.Ttl > 0 && (!claim.IsOwned || IsTypeOfClaim(claim, record.Type)) && !(claim.IsMachine && core.HasAddress(record)) && !_conflicts.Contains(claim))
             {
-                if (set.IndexOf(record) >= 0) isChanged |= OnSameRecord(set, record, now);
+                _conflicts.Add(claim);
             }
         }
         var time = _conflicts.Count > 0 ? GetFirstProbeTime(now) : now;
@@ -753,15 +764,12 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
 
     private static bool IsTypeOfClaim(CardClaim claim, DnsType type) => claim.IsMachine ? type is DnsType.A or DnsType.Aaaa : type is DnsType.Srv or DnsType.Txt;
 
-    private bool IsOurs(CardClaim claim, DnsRecordRef record) => claim.Contains(record) || (claim.IsMachine && core.HasAddress(record));
-
     /// <summary>Another machine has sent one of our records.</summary>
     private bool OnSameRecord(RecordSet set, DnsRecordRef record, long now)
     {
         if (record.Ttl < set.Ttl / 2)
         {
             // The others would forget it too early (RFC 6762, section 6.6).
-            if (!set.CanBeSent) return false;
             var delay = set.IsUnique ? 0 : core.Random.Next(20, 121) * Millisecond;
             Schedule(set, now + delay, now);
             return true;
@@ -775,6 +783,20 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
     // ---- Names
 
     private bool TryFindName(DnsNameRef name, [NotNullWhen(true)] out NameEntry? entry) => _names.GetAlternateLookup<DnsNameRef>().TryGetValue(name, out entry);
+
+    /// <summary>Finds our records with the same data as the one of another machine, which has the name of the entry.</summary>
+    private static RecordSet? FindSame(NameEntry entry, DnsRecordRef record, out int index)
+    {
+        var data = record.GetData(stackalloc byte[DnsRecordData.MaxLength]);
+        foreach (var set in entry.Claim is { } claim ? claim.Unique : CollectionsMarshal.AsSpan(entry.Pointers))
+        {
+            if (set.Type != record.Type) continue;
+            index = set.IndexOf(data);
+            if (index >= 0) return set;
+        }
+        index = 0;
+        return entry.Claim?.Types is { } types && types.Type == record.Type && types.IndexOf(data) == 0 ? types : null;
+    }
 
     private void UpdateNames()
     {
@@ -803,9 +825,10 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         foreach (var set in _found) pending.Answers.Add(new Answer { Set = set, Known = set.Known, WantsUnicast = set.WantsUnicast });
         if (!pending.IsLegacy) return pending;
         pending.Id = message.Id;
+        var left = CountLegacyQuestions(message);
         foreach (var question in message.Questions)
         {
-            if (pending.Questions.Count == MaxLegacyQuestions) break;
+            if (left-- == 0) break;
             pending.Questions.Add((question.Name.ToName(), question.Type, question.Class));
         }
         return pending;
@@ -879,13 +902,13 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
             do
             {
                 claims[next].ProbeRecords = CreateProbeRecords(claims[next]);
-                length += GetProbeLength(claims[next]);
+                length += GetProbeLength(claims[next], claims[next].ProbeRecords);
                 if (length > DnsMessageWriter.NormalLength && next > first) break;
                 next++;
             }
             while (next < claims.Count);
 
-            var writer = new DnsMessageWriter(core.Buffer, 0, limit: ResponderCore.EthernetLength);
+            var writer = new DnsMessageWriter(core.Buffer, 0, limit: DnsMessageWriter.EthernetLength);
             for (var i = first; i < next; i++) writer.TryWriteQuestion(claims[i].Name.Bytes, DnsType.Any);
             for (var i = first; i < next; i++)
             {
@@ -896,21 +919,26 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
         // Without a question, nobody could say that the name is not free. The link begins again when it is open.
     }
 
-    private static int GetProbeLength(CardClaim claim)
+    private static int GetProbeLength(CardClaim claim, DnsRecord[] records)
     {
         var length = claim.Name.Bytes.Length + 4;
-        foreach (var record in claim.ProbeRecords) length += claim.Name.Bytes.Length + 10 + record.Data.Length;
+        foreach (var record in records) length += claim.Name.Bytes.Length + 10 + record.Data.Length;
         return length;
     }
 
-    /// <summary>Gets the records that we want to have. A text that does not fit into a packet with the rest is left out: more than one record must not go into a message that is cut into pieces (RFC 6762, section 17).</summary>
+    /// <summary>
+    /// Gets the records that we want to have, as many as fit into a packet: more than one record must not go into a message that is cut into pieces (RFC 6762, section 17).
+    /// The other side compares only what it gets, so what does not fit does not count here either.
+    /// </summary>
     private static DnsRecord[] CreateProbeRecords(CardClaim claim)
     {
         DnsRecord[] records = [.. claim.Unique.SelectMany(static set => set.Records.ToArray())];
         Array.Sort(records, static (left, right) => ProbeOrder.Compare((DnsClass.Internet, left), (DnsClass.Internet, right)));
-        claim.ProbeRecords = records;
-        if (DnsMessage.HeaderLength + GetProbeLength(claim) > ResponderCore.EthernetLength && !claim.IsMachine) records = [.. records.Where(static record => record.Type != DnsType.Txt)];
+        if (!Fits(records)) records = [.. records.Where(static record => record.Type != DnsType.Txt)];
+        while (!Fits(records)) records = records[..^1];
         return records;
+
+        bool Fits(DnsRecord[] records) => DnsMessage.HeaderLength + GetProbeLength(claim, records) <= DnsMessageWriter.EthernetLength;
     }
 
     /// <summary>Sends records, in as many messages as they need.</summary>
@@ -933,12 +961,21 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
                 if (set.IsNegative != isNegative) continue;
                 // A simple client expects no answer when there is no such record. What says so goes behind.
                 var section = isNegative && isLegacy ? DnsSection.Authority : DnsSection.Answer;
-                foreach (var record in set.Records)
+                var flushesCache = set.IsUnique && !isLegacy;
+                if (writer.TryWriteRecords(section, set.Records, ttl, flushesCache, isLegacy)) continue;
+                if (!writer.IsAlone)
                 {
-                    if (writer.TryWriteRecord(section, record, Math.Min(record.Ttl, ttl), set.IsUnique && !isLegacy, isLegacy)) continue;
                     Send(writer.Written, answer, now);
                     writer = CreateWriter(answer);
-                    writer.TryWriteRecord(section, record, Math.Min(record.Ttl, ttl), set.IsUnique && !isLegacy, isLegacy);
+                    if (writer.TryWriteRecords(section, set.Records, ttl, flushesCache, isLegacy)) continue;
+                }
+                // Too many for one message
+                foreach (var record in set.Records)
+                {
+                    if (writer.TryWriteRecord(section, record, Math.Min(record.Ttl, ttl), flushesCache, isLegacy) || writer.IsAlone) continue;
+                    Send(writer.Written, answer, now);
+                    writer = CreateWriter(answer);
+                    writer.TryWriteRecord(section, record, Math.Min(record.Ttl, ttl), flushesCache, isLegacy);
                 }
             }
             if (isNegative) break;
@@ -949,7 +986,8 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
             if (isLegacy) writer.SetLimit(LegacyLength);
             for (var i = 0; i < sets.Count; i++) AddMore(ref writer, sets[i], answer is null, isLegacy, stamp, now);
         }
-        Send(writer.Written, answer, now);
+        // A long text does not fit behind several questions of a simple client. It has to ask for it alone.
+        if (!writer.IsAlone) Send(writer.Written, answer, now);
         if (answer is not null) return;
         for (var i = sets.Count - 1; i >= 0; i--) OnMulticast(sets[i], now);
     }
@@ -980,7 +1018,7 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
 
     private void TryAdd(ref DnsMessageWriter writer, RecordSet set, bool isMulticast, bool isLegacy, long stamp, long now)
     {
-        if (set.Stamp == stamp || (isMulticast && now - set.LastMulticast < Second)) return;
+        if (set.Stamp == stamp || !set.CanBeSent || (isMulticast && now - set.LastMulticast < Second)) return;
         if (!writer.TryWriteRecords(DnsSection.Additional, set.Records, isLegacy ? LegacyTtl : uint.MaxValue, flushesCache: !isLegacy, isLegacy)) return;
         set.Stamp = stamp;
         if (isMulticast) OnMulticast(set, now);
@@ -993,8 +1031,9 @@ internal sealed class ResponderLink(ResponderCore core, IMdnsSystem system, Mdns
             core.AddSent(message, this);
             TrySend(message, now);
         }
-        else if (_limiter.TryTake(answer.Source, now))
+        else if (IsOnLink(answer.Source) && _limiter.TryTake(answer.Source, now))
         {
+            // The card can have other addresses than when the question came. Nothing leaves its network (RFC 6762, section 11).
             SendTo(message, answer.Source);
         }
     }

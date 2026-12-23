@@ -150,11 +150,11 @@ public class DnsMessageTests
         var type = DnsName.CreateType("_a._tcp");
         var instance = DnsName.Create("X", type);
         var writer = new DnsMessageWriter(new byte[DnsMessage.MaxLength], DnsMessage.ResponseFlag | DnsMessage.AuthoritativeFlag);
-        Assert.IsTrue(writer.IsEmpty);
+        Assert.IsTrue(writer.IsAlone);
         Assert.IsTrue(writer.TryWriteRecord(DnsSection.Answer, DnsRecord.CreatePointer(type, 4500, instance), 4500));
         Assert.IsTrue(writer.TryWriteRecord(DnsSection.Additional, DnsRecord.CreateService(instance, 120, 7700, s_host), 120, flushesCache: true));
         Assert.IsTrue(writer.TryWriteRecord(DnsSection.Additional, DnsRecord.CreateAddress(s_host, 120, IPAddress.Parse("192.0.2.1")), 120, flushesCache: true));
-        Assert.IsFalse(writer.IsEmpty);
+        Assert.IsFalse(writer.IsAlone);
         var expected = "0000 8400 0000 0001 0000 0002"
             + "02 5F61 04 5F746370 05 6C6F63616C 00  000C 0001 00001194 0004  01 58 C00C" // _a._tcp.local at 12, with "local" at 20. X._a._tcp.local at 37.
             + "C025  0021 8001 00000078 000D  0000 0000 1E14 04 686F7374 C014" // SRV with host.local at 59
@@ -388,6 +388,15 @@ public class DnsMessageTests
             Assert.HasCount(record.Data.Length, record.ToRecord().Data.ToArray());
         }
         Assert.AreEqual(2, found);
+    }
+
+    [TestMethod]
+    public void List_with_more_types_than_ours_is_another_one()
+    {
+        // All 256 blocks, which is much more than a comparison has room for
+        var data = $"00 {string.Join(' ', Enumerable.Range(0, 256).Select(static i => $"{i:X2} 01 40"))}";
+        Assert.IsTrue(DnsMessage.TryRead(Hex($"0000 8400 0000 0001 0000 0000  00 002F 0001 00000078 {1 + 3 * 256:X4} {data}"), out var message));
+        foreach (var record in message.Records) Assert.IsFalse(record.HasSameData(DnsRecord.CreateTypes(DnsName.Local, 1, DnsType.A)));
     }
 
     [TestMethod]

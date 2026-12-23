@@ -86,6 +86,10 @@ public class StartTests
         var (responder, announcement) = network.CreateMachine("192.0.2.1/24").Announce("melody-1");
         network.Send("192.0.2.9", 5353, Answer(A("melody-1", "192.0.2.9"), Srv("lab-pc._melody._tcp", "other", 1)));
         network.Advance(5);
+        var undisturbed = new TestNetwork();
+        undisturbed.CreateMachine("192.0.2.1/24").Announce("melody-1");
+        undisturbed.Advance(5);
+        Assert.AreEqual(undisturbed.Take()[0].Time, network.Take()[1].Time, "It does not delay the start either");
         Assert.AreEqual("melody-1", responder.HostName);
         Assert.AreEqual("lab-pc", announcement.Name);
         Assert.IsTrue(announcement.IsAnnounced);

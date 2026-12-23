@@ -70,7 +70,7 @@ internal sealed class WireInspector
 
         Verify(message.Id == 0, "RFC 6762, section 18.1: the number is 0");
         Verify(isProbe && message.AnswerCount + message.AdditionalCount == 0, "A responder only asks whether a name is free");
-        Verify(wire.Bytes.Length <= ResponderCore.EthernetLength, "RFC 6762, section 17: a message with several records fits into one packet");
+        Verify(wire.Bytes.Length <= DnsMessageWriter.EthernetLength, "RFC 6762, section 17: a message with several records fits into one packet");
         foreach (var question in message.Questions)
         {
             Verify(question.Type == DnsType.Any && question.Class == DnsClass.Internet, "RFC 6762, section 8.1: asks for all types");
@@ -98,7 +98,7 @@ internal sealed class WireInspector
         Verify(isLegacy || message.QuestionCount == 0, "RFC 6762, section 6: no question in an answer");
         Verify(isLegacy || message.AuthorityCount == 0, "Only simple clients expect something there");
         var count = message.AnswerCount + message.AuthorityCount + message.AdditionalCount;
-        Verify(wire.Bytes.Length <= DnsMessageWriter.NormalLength || (count == 1 && wire.Bytes.Length <= ResponderCore.EthernetLength), "RFC 6762, section 17: only one record can be longer than a normal packet");
+        Verify(wire.Bytes.Length <= DnsMessageWriter.NormalLength || (count == 1 && wire.Bytes.Length <= DnsMessageWriter.EthernetLength), "RFC 6762, section 17: only one record can be longer than a normal packet");
 
         var card = socket.Machine.Network.Cards.FirstOrDefault(card => card.Name == socket.CardName);
         var sender = _senders.GetOrCreateValue(socket.User);
@@ -164,13 +164,18 @@ internal sealed class WireInspector
         if (!isLegacy) return;
         // An asker can use the same number for several questions.
         var actual = GetQuestions(wire.Bytes);
-        Verify(actual.Length > 0 && questions!.Exists(question => IsQuestionOf(question.Message, id, isLegacy) && GetQuestions(question.Message.Bytes).Take(10).SequenceEqual(actual)), "RFC 6762, section 6.7: the question is repeated, or the first ten");
+        Verify(actual.Length > 0 && questions!.Exists(question => IsQuestionOf(question.Message, id, isLegacy) && GetQuestions(question.Message.Bytes).SequenceEqual(actual)), "RFC 6762, section 6.7: the question is repeated, or as many as fit into 512 bytes, at most ten");
 
         static string[] GetQuestions(byte[] bytes)
         {
             Verify(DnsMessage.TryRead(bytes, out var message), "The question can be read");
+            var writer = new DnsMessageWriter(new byte[512], 0);
             List<string> texts = [];
-            foreach (var question in message.Questions) texts.Add($"{question.Name.ToString()} {question.Type} {question.Class}");
+            foreach (var question in message.Questions)
+            {
+                if (texts.Count == 10 || !writer.TryWriteQuestion(question.Name.ToName().Bytes, question.Type, question.Class)) break;
+                texts.Add($"{question.Name.ToString()} {question.Type} {question.Class}");
+            }
             return [.. texts];
         }
 

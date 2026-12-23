@@ -24,6 +24,9 @@ internal sealed class RecordSet
 
     internal CardClaim? Owner { get; }
 
+    /// <summary>Gets the machine that a <see cref="DnsType.Srv"/> points to.</summary>
+    internal CardClaim? Target { get; init; }
+
     internal ReadOnlySpan<DnsRecord> Records => _records;
 
     internal DnsName Name => _records[0].Name;
@@ -40,8 +43,8 @@ internal sealed class RecordSet
     /// <summary>Gets or sets whether others may still get it. It is not the case any more when the data has changed or the service has ended.</summary>
     internal bool IsWithdrawn { get; set; }
 
-    /// <summary>Gets whether others may get it now.</summary>
-    internal bool CanBeSent => !IsWithdrawn && Owner is not { IsOwned: false };
+    /// <summary>Gets whether others may get it now: all names in it are ours.</summary>
+    internal bool CanBeSent => !IsWithdrawn && Owner is not { IsOwned: false } && Target is not { IsOwned: false };
 
     /// <summary>When the group got it the last time.</summary>
     internal long LastMulticast { get; set; } = long.MinValue / 2;
@@ -59,7 +62,7 @@ internal sealed class RecordSet
 
     // ---- What belongs only to the message that is handled now
 
-    /// <summary>The number of the message for which it was already found.</summary>
+    /// <summary>The number of the message in which it was found.</summary>
     internal long Stamp { get; set; }
 
     /// <summary>Which of the records the asker already knows, one bit for each.</summary>
@@ -68,11 +71,12 @@ internal sealed class RecordSet
     /// <summary>Whether the asker wants a direct answer.</summary>
     internal bool WantsUnicast { get; set; }
 
-    internal int IndexOf(DnsRecordRef record)
+    /// <summary>Finds a record by its data, or returns -1.</summary>
+    internal int IndexOf(DnsRecordData data)
     {
         for (var i = 0; i < _records.Length; i++)
         {
-            if (record.Type == _records[i].Type && record.HasSameData(_records[i])) return i;
+            if (data.IsSame(_records[i])) return i;
         }
         return -1;
     }

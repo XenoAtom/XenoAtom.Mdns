@@ -88,7 +88,7 @@ public class DnsMessageFuzzTests
         var next = 0;
         while (next < records.Count)
         {
-            var writer = new DnsMessageWriter(buffer, DnsMessage.ResponseFlag);
+            var writer = new DnsMessageWriter(buffer, DnsMessage.ResponseFlag, limit: records[next].Record.Data.Length > 600 ? DnsMessage.MaxLength : DnsMessageWriter.NormalLength);
             var first = next;
             while (next < records.Count && writer.TryWriteRecord(records[next].Section, records[next].Record, records[next].Record.Ttl, records[next].Flush)) next++;
             if (next == first)

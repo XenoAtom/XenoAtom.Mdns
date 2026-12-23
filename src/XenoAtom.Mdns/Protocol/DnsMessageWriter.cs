@@ -16,6 +16,9 @@ internal ref struct DnsMessageWriter
     /// <summary>The length that fits into one packet of every network with IPv6: 1,280 bytes without the headers of IPv6 and UDP. A single record that is larger goes alone.</summary>
     internal const int NormalLength = 1232;
 
+    /// <summary>The length that fits into one packet of an Ethernet, with IPv6. All records of this library do.</summary>
+    internal const int EthernetLength = 1452;
+
     private readonly Span<byte> _buffer;
     private int _normalLimit;
     private int _limit;
@@ -43,9 +46,6 @@ internal ref struct DnsMessageWriter
     /// <summary>Gets the message as it is now.</summary>
     internal readonly ReadOnlySpan<byte> Written => _buffer[.._position];
 
-    /// <summary>Gets whether there is no question and no record yet.</summary>
-    internal readonly bool IsEmpty => _position == DnsMessage.HeaderLength;
-
     /// <summary>Changes the largest length for what is written from now on.</summary>
     internal void SetLimit(int limit) => _limit = _normalLimit = Math.Min(_buffer.Length, limit);
 
@@ -57,7 +57,7 @@ internal ref struct DnsMessageWriter
     /// <param name="type">The type.</param>
     /// <param name="class">The class.</param>
     /// <param name="wantsUnicast">Whether the answer should come directly.</param>
-    internal bool TryWriteQuestion(ReadOnlySpan<byte> name, DnsType type, ushort @class = DnsClass.Internet, bool wantsUnicast = false)
+    internal bool TryWriteQuestion(scoped ReadOnlySpan<byte> name, DnsType type, ushort @class = DnsClass.Internet, bool wantsUnicast = false)
     {
         Debug.Assert(GetCount(1) + GetCount(2) + GetCount(3) == 0);
         var start = (_position, _labelCount);
@@ -83,7 +83,7 @@ internal ref struct DnsMessageWriter
     {
         Debug.Assert(section >= _section);
         var start = (_position, _labelCount);
-        if (IsAlone) _limit = Math.Min(_buffer.Length, DnsMessage.MaxLength);
+        if (IsAlone) _limit = Math.Min(_buffer.Length, Math.Max(_normalLimit, EthernetLength));
         var isWritten = TryWriteCore(record, ttl, flushesCache, isLegacy);
         _limit = _normalLimit;
         if (!isWritten)
@@ -111,8 +111,8 @@ internal ref struct DnsMessageWriter
         return true;
     }
 
-    /// <summary>Gets whether there is no record yet. The first one is always written, also when it is larger than a normal packet: it cannot be cut.</summary>
-    private readonly bool IsAlone => GetCount(1) + GetCount(2) + GetCount(3) == 0;
+    /// <summary>Gets whether there is no record yet. The first one can be larger than a normal packet, because it cannot be cut.</summary>
+    internal readonly bool IsAlone => GetCount(1) + GetCount(2) + GetCount(3) == 0;
 
     private bool TryWriteCore(DnsRecord record, uint ttl, bool flushesCache, bool isLegacy)
     {
@@ -143,7 +143,7 @@ internal ref struct DnsMessageWriter
         return true;
     }
 
-    private bool TryWriteBytes(ReadOnlySpan<byte> bytes)
+    private bool TryWriteBytes(scoped ReadOnlySpan<byte> bytes)
     {
         if (_limit - _position < bytes.Length) return false;
         bytes.CopyTo(_buffer[_position..]);
@@ -151,7 +151,7 @@ internal ref struct DnsMessageWriter
         return true;
     }
 
-    private bool TryWriteName(ReadOnlySpan<byte> name, bool canPoint)
+    private bool TryWriteName(scoped ReadOnlySpan<byte> name, bool canPoint)
     {
         var finished = _labelCount; // The rest of this name is not there yet, so nothing can point to it.
         while (name[0] != 0)

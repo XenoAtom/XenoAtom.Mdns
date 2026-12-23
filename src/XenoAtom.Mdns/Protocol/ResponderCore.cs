@@ -17,9 +17,6 @@ internal sealed class ResponderCore
     /// <summary>The lifetime of all other records: 75 minutes.</summary>
     internal const uint OtherTtl = 4500;
 
-    /// <summary>The largest message in one packet of an Ethernet with IPv6.</summary>
-    internal const int EthernetLength = 1452;
-
     /// <summary>How many conflicts in 10 seconds are too many (RFC 6762, section 8.1).</summary>
     private const int MaxConflicts = 15;
 
@@ -380,7 +377,7 @@ internal sealed class ResponderCore
             var card = cards.FirstOrDefault(card => card.Name == link.Card.Name);
             if (card is null || !card.HasAddress(link.IsIPv4))
             {
-                link.Close(now);
+                link.Close(now, isLastLink: card is null);
                 continue;
             }
             var old = link.Card.CardAddresses.ToArray();

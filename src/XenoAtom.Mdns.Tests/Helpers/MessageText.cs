@@ -73,6 +73,8 @@ internal static class MessageText
         return text.ToString();
     }
 
+    internal static bool HasSameData(this DnsRecordRef record, DnsRecord other) => record.GetData(stackalloc byte[DnsRecordData.MaxLength]).IsSame(other);
+
     internal static string FormatData(DnsRecordRef record)
     {
         switch (record.Type)

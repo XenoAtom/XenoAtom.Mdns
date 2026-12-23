@@ -35,6 +35,7 @@ public sealed class MdnsResponder : IAsyncDisposable
     /// <summary>
     /// Occurs when <see cref="HostName"/>, <see cref="Problem"/>, or <see cref="MdnsAnnouncement.Name"/> or <see cref="MdnsAnnouncement.IsAnnounced"/> of a service has changed. It comes on a thread of the pool, never twice at the same time.
     /// </summary>
+    /// <remarks>Nobody can catch an exception of a handler, so it ends the program.</remarks>
     public event EventHandler? Changed;
 
     /// <summary>

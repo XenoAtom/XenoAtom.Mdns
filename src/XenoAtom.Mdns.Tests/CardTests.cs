@@ -198,7 +198,8 @@ public class CardTests
         _network.Take();
         machine.Network.Update([]);
         Assert.AreEqual(0, machine.OpenSockets);
-        Assert.AreEqual("Answer melody.local A 0 192.0.2.1", Records(_network.Take().Single().Bytes)[0]);
+        string[] goodbyes = ["Answer melody.local A 0 192.0.2.1", "Answer lab-pc._melody._tcp.local Srv 0 melody.local 7700", "Answer lab-pc._melody._tcp.local Txt 0 -", "Answer _melody._tcp.local Ptr 0 lab-pc._melody._tcp.local"];
+        CollectionAssert.AreEqual(goodbyes, Records(_network.Take().Single().Bytes));
     }
 
     [TestMethod]
@@ -261,9 +262,12 @@ public class CardTests
         machine.Plug("eth0", _network.Cable, "fe80::1/64");
         _network.Advance(10);
         Assert.IsTrue(announcement.IsAnnounced);
-        var messages = _network.Take().Where(static message => !message.Source.IsIPv4).Select(static message => Records(message.Bytes)).ToArray();
-        Assert.AreEqual(2, messages.Count(static records => records.Contains(goodbye)), "One of them can be lost");
-        Assert.IsFalse(messages.Any(static records => records.Contains("Answer melody.local Aaaa 0 fe80::1")));
+        var sent = _network.Take();
+        Assert.AreEqual(2, sent.Count(static message => !message.Source.IsIPv4 && Records(message.Bytes).Contains(goodbye)), "One of them can be lost");
+        Assert.AreEqual(1, sent.Count(static message => message.Source.IsIPv4), "Those with IPv4 alone hear it while the socket still works");
+        // Many keep one list for IPv4 and IPv6. The service is still there, so nobody may forget it.
+        string[] goodbyes = [.. sent.SelectMany(static message => Records(message.Bytes)).Where(static record => record.Contains(" 0 ", StringComparison.Ordinal)).Distinct()];
+        CollectionAssert.AreEqual((string[])[goodbye], goodbyes);
 
         // It comes back, and goes, and comes back before the others were told twice. They must not forget it after that.
         machine.Plug("eth0", _network.Cable, "192.0.2.1/24", "fe80::1/64");
@@ -499,6 +503,22 @@ public class CardTests
             _network.Advance(1);
         }
         Assert.HasCount(200, _network.Take(), "We say nothing");
+    }
+
+    [TestMethod]
+    public void Question_of_a_machine_with_many_addresses_has_those_that_fit()
+    {
+        // Both sides compare what was sent (RFC 6762, section 8.2). A record that is only known here would let both of them win.
+        _network.CreateMachine([.. Enumerable.Range(1, 60).Select(static i => $"2001:db8::{i:x}0/64")]).Announce("melody");
+        _network.Advance(0.3);
+        var records = Records(_network.Take()[0].Bytes).Where(static record => record.Contains(" Aaaa ", StringComparison.Ordinal)).ToArray();
+        Assert.IsTrue(records.Length is > 30 and < 60, $"{records.Length} of 60 addresses");
+        DnsRecord[] wanted = [.. records.Select(static record => A("melody", record.Split(' ')[^1]))];
+
+        // The same as ours, and one more. It is less than our next one, which nobody knows.
+        _network.Send("fe80::9", 5353, Ask([("melody", DnsType.Any)], wanted: [.. wanted, A("melody", $"2001:db8::{records.Length:x}1")]));
+        _network.Advance(0.9);
+        Assert.IsFalse(_network.Take().Any(static message => message.Socket is not null && Records(message.Bytes).Any(static record => record.Contains(" melody.local Aaaa ", StringComparison.Ordinal))), "The other one has more, so it wins");
     }
 
     [TestMethod]

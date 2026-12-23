@@ -202,15 +202,15 @@ internal readonly ref struct DnsRecordRef
     /// <summary>Gets the priority of a <see cref="DnsType.Srv"/> record. The lowest one comes first.</summary>
     internal int Priority => BinaryPrimitives.ReadUInt16BigEndian(Data);
 
-    /// <summary>Compares the data with the one of a record of the same type. Upper and lower case of names are the same.</summary>
-    internal bool HasSameData(DnsRecord record)
+    /// <summary>Gets the data to compare it with records of this machine.</summary>
+    /// <param name="buffer">Where it is written when it has a name, with <see cref="DnsRecordData.MaxLength"/> bytes.</param>
+    internal DnsRecordData GetData(Span<byte> buffer)
     {
-        if (!TryGetNameInData(out var start, out var end)) return Data.SequenceEqual(record.Data);
-        if (record.Data.Length < start || !Data[..start].SequenceEqual(record.Data[..start])) return false;
-        Span<byte> name = stackalloc byte[DnsName.MaxLength];
-        name = name[..DataName.CopyTo(name)];
-        var other = record.Data[start..];
-        return other.Length >= name.Length && DnsName.EqualsIgnoreCase(name, other[..name.Length]) && Data[end..].SequenceEqual(other[name.Length..]);
+        if (!TryGetNameInData(out var start, out var end)) return new DnsRecordData(Data, 0, 0);
+        Data[..start].CopyTo(buffer);
+        var nameEnd = start + DataName.CopyTo(buffer[start..]);
+        if (!Data[end..].TryCopyTo(buffer[nameEnd..])) return default; // An NSEC with types that no record of ours has
+        return new DnsRecordData(buffer[..(nameEnd + Data.Length - end)], start, nameEnd);
     }
 
     /// <summary>Creates a copy that lives longer than the message. The names in it are complete.</summary>
@@ -237,6 +237,27 @@ internal readonly ref struct DnsRecordRef
         if (start < 0 || Class != DnsClass.Internet || !DnsNameRef.TrySkip(_message, ref end) || end > _dataOffset + Data.Length) return false;
         end -= _dataOffset;
         return true;
+    }
+}
+
+/// <summary>
+/// The data of a record in a message, with the whole name in it. A stranger can make it slow to go through the pointers of a name, so this happens once, and not for each record that is compared with it.
+/// </summary>
+internal readonly ref struct DnsRecordData(ReadOnlySpan<byte> bytes, int nameStart, int nameEnd)
+{
+    /// <summary>The largest length of data with a name: the fields of an SRV before it, or the types of an NSEC behind it.</summary>
+    internal const int MaxLength = 6 + DnsName.MaxLength + 34;
+
+    private readonly ReadOnlySpan<byte> _bytes = bytes;
+
+    /// <summary>Compares the data with the one of a record of the same type. Upper and lower case of names are the same.</summary>
+    internal bool IsSame(DnsRecord record)
+    {
+        var other = record.Data;
+        return _bytes.Length == other.Length
+            && _bytes[..nameStart].SequenceEqual(other[..nameStart])
+            && DnsName.EqualsIgnoreCase(_bytes[nameStart..nameEnd], other[nameStart..nameEnd])
+            && _bytes[nameEnd..].SequenceEqual(other[nameEnd..]);
     }
 }
 

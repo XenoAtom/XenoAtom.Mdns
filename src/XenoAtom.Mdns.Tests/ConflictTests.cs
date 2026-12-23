@@ -110,6 +110,59 @@ public class ConflictTests
     // ---- RFC 6762, section 8.2
 
     [TestMethod]
+    public void Question_from_another_port_does_not_take_the_name()
+    {
+        // Only a responder can have a name, and it uses the port 5353 (RFC 6762, section 6).
+        var network = new TestNetwork();
+        var (responder, announcement) = network.CreateMachine("192.0.2.1/24").Announce("melody");
+        network.Advance(0.3);
+        for (var i = 0; i < 20; i++)
+        {
+            network.Send("192.0.2.9", 5000, Ask([("melody", DnsType.Any)], wanted: [A("melody", "192.0.2.200")]));
+            network.Advance(0.1);
+        }
+        Assert.AreEqual("melody", responder.HostName);
+        Assert.IsTrue(announcement.IsAnnounced);
+    }
+
+    [TestMethod]
+    [DataRow(10, false, DisplayName = "It asks for the same name again")]
+    [DataRow(10, true, DisplayName = "It takes another name")]
+    [DataRow(1.5, false, DisplayName = "It asks for the same name again, while it is announced")]
+    [DataRow(1.5, true, DisplayName = "It takes another name, while it is announced")]
+    public void Service_does_not_point_to_a_machine_whose_name_is_not_ours(double time, bool isRenamed)
+    {
+        // RFC 6762, section 8.1
+        const string service = "lab-pc._melody._tcp";
+        var network = new TestNetwork();
+        var (responder, announcement) = network.CreateMachine("192.0.2.1/24").Announce("melody");
+        network.Advance(time);
+        network.Send("192.0.2.9", 5353, Answer(A("melody", "192.0.2.9")));
+        network.Advance(0.01);
+        if (isRenamed)
+        {
+            network.Advance(0.3);
+            network.Send("192.0.2.9", 5353, Answer(A("melody", "192.0.2.9")));
+            network.Advance(0.01);
+        }
+        Assert.IsFalse(announcement.IsAnnounced);
+        network.Take();
+        for (var i = 0; !announcement.IsAnnounced; i++)
+        {
+            Assert.IsLessThan(100, i);
+            if (time == 10) network.Send("192.0.2.9", i % 2 == 0 ? 5353 : 5000, i % 4 < 2 ? Ask(service, DnsType.Srv) : Ask("_melody._tcp", DnsType.Ptr));
+            network.Advance(0.02);
+            if (announcement.IsAnnounced) break;
+            var records = network.Take().Where(static message => message.Socket is not null).SelectMany(static message => Records(message.Bytes));
+            Assert.IsFalse(records.Any(static record => !record.StartsWith("Authority", StringComparison.Ordinal) && record.Contains(" Srv ", StringComparison.Ordinal)));
+        }
+        Assert.AreEqual(isRenamed ? "melody-2" : "melody", responder.HostName);
+        network.Send("192.0.2.9", 5000, Ask(service, DnsType.Srv));
+        network.Advance(0.01);
+        Assert.StartsWith($"Answer lab-pc._melody._tcp.local Srv 10 {responder.HostName}.local 7700", Records(network.Take()[^1].Bytes)[0]);
+    }
+
+    [TestMethod]
     [DataRow("192.0.2.2", 1, DisplayName = "The other address is greater, so the other one wins")]
     [DataRow("192.0.2.0", 0, DisplayName = "Ours is greater")]
     [DataRow("192.0.2.200", 1, DisplayName = "Bytes have no sign")]

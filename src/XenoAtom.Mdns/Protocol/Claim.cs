@@ -141,6 +141,9 @@ internal sealed class CardClaim(Claim claim)
     /// <summary>How often another machine that asked at the same moment has won.</summary>
     internal int LostProbes { get; set; }
 
+    /// <summary>The number of the last message in which another machine asked whether the name is free.</summary>
+    internal long ProbeStamp { get; set; }
+
     /// <summary>The records in our questions, in the order in which they are compared.</summary>
     internal DnsRecord[] ProbeRecords { get; set; } = [];
 
@@ -163,14 +166,4 @@ internal sealed class CardClaim(Claim claim)
     internal IEnumerable<RecordSet> All => [.. Unique, .. Pointers, Types!];
 
     internal RecordSet? Find(DnsType type) => Array.Find(Unique, set => set.Type == type);
-
-    /// <summary>Gets whether a record of another machine says the same as ours.</summary>
-    internal bool Contains(DnsRecordRef record)
-    {
-        foreach (var set in Unique)
-        {
-            if (set.IndexOf(record) >= 0) return true;
-        }
-        return Types is not null && Types.IndexOf(record) >= 0;
-    }
 }

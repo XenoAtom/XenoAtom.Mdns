@@ -209,6 +209,38 @@ public class AnswerTests
     }
 
     [TestMethod]
+    public void Question_with_other_wishes_is_no_question_for_our_name()
+    {
+        // Only one who wants our name is told at once, and more often than once in a second. The inspector checks the second.
+        Start("192.0.2.1/24");
+        for (var i = 0; i < 4; i++)
+        {
+            _network.Send(Asker, 5353, Ask([("melody", DnsType.A)], wanted: [A("other", Asker)]));
+            _network.Advance(0.3);
+        }
+        Assert.AreEqual(2, _network.Take().Count(static message => message.Socket is not null));
+        _network.Advance(10);
+
+        foreach (var wantsUnicast in (bool[])[false, true])
+        {
+            var (delay, _) = Ask1(Ask([(Type, DnsType.Ptr)], wantsUnicast, wanted: [A("other", Asker)]));
+            Assert.IsTrue(delay is >= 20 and <= 120, $"Other machines can have this type too, and the answer came after {delay} ms");
+        }
+    }
+
+    [TestMethod]
+    public void One_who_wants_several_names_hears_at_once_that_one_is_ours()
+    {
+        // The group and the asker get it, because each of them can be lost.
+        Start("192.0.2.1/24");
+        _network.Send(Asker, 5353, Ask([("other", DnsType.Any), ("melody", DnsType.Any)], wantsUnicast: true, wanted: [A("other", Asker), A("melody", Asker)]));
+        _network.Advance(0.001);
+        var answers = _network.Take()[1..];
+        CollectionAssert.AreEquivalent((bool[])[true, false], answers.Select(static message => message.Target is null).ToArray());
+        foreach (var answer in answers) Assert.AreEqual("Answer melody.local A 120 192.0.2.1", Records(answer.Bytes)[0]);
+    }
+
+    [TestMethod]
     public void Name_is_defended_after_a_quarter_of_a_second()
     {
         // RFC 6762, section 6: not the pause of a second. And section 8.1: as quickly as possible.
@@ -311,6 +343,14 @@ public class AnswerTests
         _network.Send("192.0.2.8", 5353, last);
         _network.Advance(2);
         Assert.HasCount(3, _network.Take());
+
+        // What one knows says nothing about the next one, who only knows others.
+        _network.Send(Asker, 5353, question);
+        _network.Advance(0.1);
+        _network.Send("192.0.2.8", 5353, Ask([(Type, DnsType.Ptr)], known: [s_pointer]));
+        _network.Send(Asker, 5353, Ask([], known: [Ptr(Type, "b._melody._tcp")]));
+        _network.Advance(2);
+        Assert.HasCount(4, _network.Take());
     }
 
     [TestMethod]
@@ -512,6 +552,63 @@ public class AnswerTests
         Assert.IsEmpty(records);
         (_, records) = Ask1(Ask([.. Enumerable.Range(0, 9).Select(static i => ($"other-{i}", DnsType.A)), ("melody", DnsType.A), (Service, DnsType.Srv)]), port: 5000);
         Assert.AreEqual(1, records.Count(static record => record.StartsWith("Answer", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public void Long_questions_of_a_simple_client_leave_room_for_the_answer()
+    {
+        // The answer repeats the questions, and still has to fit into one packet. The inspector checks it.
+        MdnsTextEntry[] text = [.. Enumerable.Range(0, 5).Select(static i => new MdnsTextEntry($"{i}", new string('x', 245)))];
+        _network.CreateMachine("192.0.2.1/24").Announce("melody", text: text);
+        _network.Advance(10);
+        var others = Enumerable.Range(0, 6).Select(static i => (string.Join('.', Enumerable.Repeat(new string((char)('a' + i), 54), 4)), DnsType.A)).ToArray();
+
+        // Two of the long names fit, so what comes behind them is not answered.
+        Assert.IsEmpty(Ask1(Ask([.. others[..3], ("melody", DnsType.A)]), port: 5000, isAnswered: false).Records);
+        var (_, records) = Ask1(Ask([others[0], ("melody", DnsType.A), .. others[1..]]), port: 5000);
+        Assert.AreEqual("Answer melody.local A 10 192.0.2.1", records[0]);
+
+        // The text is too long to be sent with other questions. Alone, it fits.
+        Assert.IsEmpty(Ask1(Ask([others[0], (Service, DnsType.Txt)]), port: 5000, isAnswered: false).Records);
+        (_, records) = Ask1(Ask([others[0], (Service, DnsType.Txt), ("melody", DnsType.A)]), port: 5000);
+        CollectionAssert.AreEqual((string[])["Answer melody.local A 10 192.0.2.1", "Additional melody.local Nsec 10 A"], records);
+        Assert.HasCount(1, Ask1(Ask(Service, DnsType.Txt), port: 5000).Records);
+    }
+
+    [TestMethod]
+    [DataRow(5000, "10.0.0.1/24", false, DisplayName = "The network of a simple client is gone")]
+    [DataRow(5000, "10.0.0.1/24", true, DisplayName = "The same for the question for all types, which belongs to no service")]
+    [DataRow(5353, "10.0.0.1/24", false, DisplayName = "The network of another machine is gone")]
+    [DataRow(5000, "198.51.100.1/24", false, DisplayName = "The card is in another network")]
+    [DataRow(5000, "198.51.100.1/24", true, DisplayName = "The card is in another network, and the question is for all types")]
+    [DataRow(5000, "192.0.2.77/24", true, DisplayName = "The other network has the same numbers")]
+    public void Answer_that_waits_does_not_leave_the_network(int port, string addresses, bool isForAllTypes)
+    {
+        // RFC 6762, section 11
+        var machine = _network.CreateMachine("192.0.2.1/24", "10.0.0.1/24");
+        machine.Announce("melody");
+        _network.Advance(10);
+        _network.Send(Asker, port, Ask(isForAllTypes ? "_services._dns-sd._udp" : Type, DnsType.Ptr, wantsUnicast: true));
+        _network.Advance(0.005);
+        _network.Take();
+        machine.Plug("eth0", _network.Cable, addresses);
+        _network.Advance(10);
+        Assert.IsFalse(_network.Take().Any(static message => message.Target is not null));
+    }
+
+    [TestMethod]
+    public void Addresses_of_a_name_go_together()
+    {
+        // Who gets a part of them could take it for all (RFC 6762, sections 6.2 and 10.2). The inspector checks it.
+        MdnsTextEntry[] text = [.. Enumerable.Range(0, 5).Select(static i => new MdnsTextEntry($"{i}", new string('x', i < 4 ? 250 : 140)))];
+        _network.CreateMachine("192.0.2.1/24", "192.0.2.2/24").Announce("melody", text: text);
+        _network.Advance(10);
+        _network.Take();
+        _network.Send(Asker, 5353, Ask([(Service, DnsType.Txt), ("melody", DnsType.A)]));
+        _network.Advance(1);
+        var answers = _network.Take()[1..];
+        Assert.HasCount(2, answers);
+        CollectionAssert.AreEqual((string[])["Answer melody.local A 120 192.0.2.1", "Answer melody.local A 120 192.0.2.2"], Records(answers[1].Bytes)[..2]);
     }
 
     // ---- Windows, where direct messages arrive too

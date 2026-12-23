@@ -119,6 +119,48 @@ public class HostileTests
     }
 
     [TestMethod]
+    public void Long_list_of_what_an_asker_knows_does_not_cost_much_time()
+    {
+        // Each name goes over 120 pointers, and is compared with 50 services in 64 answers that wait for more.
+        var socket = Start(50);
+        var source = Sockets.Peer.Create(System.Net.IPAddress.Parse("192.0.2.9"), 5353);
+        for (var i = 0; i < 64; i++) socket.Handler(Ask([("_melody._tcp", DnsType.Ptr)], isTruncated: true), source);
+        var known = CreateKnown();
+        Assert.IsTrue(DnsMessage.TryRead(known, out var message));
+        Assert.AreEqual(500, message.AnswerCount);
+        var times = new List<TimeSpan>();
+        for (var i = 0; i < 10; i++)
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            socket.Handler(known, source);
+            times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start));
+        }
+        // It was 2 seconds, and is less than 2 ms now. The fastest one counts, because other programs use the processors too.
+        Assert.IsLessThan(TimeSpan.FromMilliseconds(100), times.Min());
+
+        static byte[] CreateKnown()
+        {
+            // The type, and 120 pointers from one to the next in the data of an unknown record
+            var bytes = new List<byte>(new byte[DnsMessage.HeaderLength]);
+            (bytes[2], bytes[6], bytes[7]) = (2, 500 >> 8, 500 & 0xFF);
+            var type = bytes.Count;
+            bytes.AddRange(Name("_melody._tcp").Bytes);
+            bytes.AddRange([0, 13, 0, 1, 0, 0, 0, 0, 0, 240]);
+            var last = type;
+            for (var i = 0; i < 120; i++)
+            {
+                bytes.AddRange([(byte)(0xC0 | (last >> 8)), (byte)last]);
+                last = bytes.Count - 2;
+            }
+            for (var i = 1; i < 500; i++)
+            {
+                bytes.AddRange([0xC0, (byte)type, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, 4, 1, (byte)'x', (byte)(0xC0 | (last >> 8)), (byte)last]);
+            }
+            return [.. bytes];
+        }
+    }
+
+    [TestMethod]
     public void One_who_claims_every_name_does_not_stop_us()
     {
         // A denial of service that nobody can prevent in mDNS (RFC 6762, section 21). It must not do more harm than that: no error, and no flood of our questions.
