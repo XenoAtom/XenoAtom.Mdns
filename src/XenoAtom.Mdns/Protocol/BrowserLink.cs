@@ -42,7 +42,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
 
     private readonly Dictionary<UInt128, FoundSender> _senders = [];
     private readonly (ushort Id, long Time)[] _questions = new (ushort, long)[64];
-    private int _questionCount;
+    private int _nextQuestion;
     private long _lastRound = long.MinValue;
     private long _nextRound = RecordSet.Never;
     private int _roundCount;
@@ -149,7 +149,8 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
                 if (!writer.TryWriteQuestion(name.Bytes, type) || !writer.TryWriteQuestion(name.Bytes, type, wantsUnicast: true)) break;
                 count++;
             }
-            _questions[_questionCount++ % _questions.Length] = (id, now);
+            _questions[_nextQuestion] = (id, now);
+            _nextQuestion = (_nextQuestion + 1) % _questions.Length;
             TrySend(writer.Written, now);
             questions = questions[count..];
         }
@@ -201,7 +202,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
         if (NeedsText(service))
         {
             questions.Add((service.Name, DnsType.Txt));
-            service.TextQuestions = (service.TextQuestions.Count + 1, now);
+            service.OnTextAsked(now + BrowserCore.TextTime);
         }
         if (NeedsAddresses(service))
         {
@@ -216,7 +217,7 @@ internal sealed class BrowserLink(BrowserCore core, IMdnsSystem system, MdnsNetw
 
     private bool NeedsHost(FoundService service) => service.Host is null || IsOld(service.HostTime);
 
-    private bool NeedsText(FoundService service) => service.Text is null ? service.TextQuestions.Count < MaxPartQuestions : IsOld(service.TextTime);
+    private bool NeedsText(FoundService service) => service.Text is null ? service.TextQuestions < MaxPartQuestions : IsOld(service.TextTime);
 
     private bool NeedsAddresses(FoundService service) => service.Host is { } host && (host.Addresses.Count == 0 || IsOld(host.Time));
 

@@ -21,7 +21,7 @@ internal sealed class BrowserCore : IDisposable
     private const long PublishDelay = 200 * Millisecond;
 
     /// <summary>How long the text can come after the second question for it.</summary>
-    private const long TextTime = 200 * Millisecond;
+    internal const long TextTime = 200 * Millisecond;
 
     /// <summary>How many services are remembered in total.</summary>
     private const int MaxServices = 4096;
@@ -39,6 +39,7 @@ internal sealed class BrowserCore : IDisposable
     private long _timerTime = RecordSet.Never;
     private readonly Queue<long> _textEnds = [];
     private long _publishTime;
+    private long _publishPauseEnd;
     private bool _areCardsChanged = true;
     private bool _isClosed;
     private bool _wasOpen;
@@ -203,12 +204,12 @@ internal sealed class BrowserCore : IDisposable
                 End(now);
                 return;
             }
-            if (_publishTime <= now)
+            if (_publishTime <= now && _publishPauseEnd <= now)
             {
                 _publishTime = RecordSet.Never;
                 if (IsWatching) Publish(now);
             }
-            next = Math.Min(next, Math.Min(_publishTime, _textEnds.TryPeek(out var nextTextEnd) ? nextTextEnd : RecordSet.Never));
+            next = Math.Min(next, Math.Min(Math.Max(_publishTime, _publishPauseEnd), _textEnds.TryPeek(out var nextTextEnd) ? nextTextEnd : RecordSet.Never));
             if (next == _timerTime) return;
             _timerTime = next;
             _timer.Change(next == RecordSet.Never ? Timeout.InfiniteTimeSpan : TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling((next - now) / (double)Millisecond), 1, int.MaxValue)), Timeout.InfiniteTimeSpan);
@@ -248,7 +249,7 @@ internal sealed class BrowserCore : IDisposable
     // ---- What the program gets
 
     private bool IsComplete(FoundService service, long now)
-        => service.HasAddress && (service.Text is not null || (service.TextQuestions.Count >= 2 && now - service.TextQuestions.Time >= TextTime));
+        => service.HasAddress && (service.Text is not null || now >= service.TextEnd);
 
     private bool HasComplete(long now) => _links.Exists(link => link.Senders.Any(sender => sender.Services.Any(service => IsComplete(service, now))));
 
@@ -266,6 +267,8 @@ internal sealed class BrowserCore : IDisposable
     private void Publish(long now)
     {
         var instances = Create(service => IsComplete(service, now));
+        // A long list is expensive. When strangers have made it long and change it all the time, it comes less often, at most every 4 seconds.
+        _publishPauseEnd = now + instances.Length * Millisecond;
         if (_published is not null && _published.Length == instances.Length && _published.Zip(instances).All(static pair => AreSame(pair.First, pair.Second))) return;
         // The first answers come before the list has to be there. When they are not complete yet, it waits for it.
         if (_published is null && instances.Length == 0 && now < Second)

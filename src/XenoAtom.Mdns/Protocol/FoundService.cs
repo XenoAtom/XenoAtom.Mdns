@@ -129,8 +129,11 @@ internal sealed class FoundService(DnsName name, string label)
 
     internal long TextTime { get; set; }
 
-    /// <summary>How often the text was asked for, and when the last time.</summary>
-    internal (int Count, long Time) TextQuestions { get; set; }
+    /// <summary>Gets how often the text was asked for.</summary>
+    internal int TextQuestions { get; private set; }
+
+    /// <summary>Gets from when on the service is shown without its text: a little after the second question. The later ones do not change it, or the service would disappear for a moment.</summary>
+    internal long TextEnd { get; private set; } = RecordSet.Never;
 
     /// <summary>When something about it came the last time.</summary>
     internal long LastSeen { get; set; }
@@ -146,6 +149,13 @@ internal sealed class FoundService(DnsName name, string label)
 
     /// <summary>Gets whether a program can connect to it.</summary>
     internal bool HasAddress => Host is { Addresses.Count: > 0 };
+
+    /// <summary>The text is asked for.</summary>
+    /// <param name="end">How long the answer can take.</param>
+    internal void OnTextAsked(long end)
+    {
+        if (++TextQuestions == 2) TextEnd = end;
+    }
 
     /// <summary>Reads a text (RFC 6763, section 6.4). What does not follow the rules is left out, and only the first one of several with the same key counts.</summary>
     internal static MdnsTextEntry[] ReadText(ReadOnlySpan<byte> data)

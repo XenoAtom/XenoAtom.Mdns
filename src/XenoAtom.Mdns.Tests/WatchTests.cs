@@ -209,6 +209,68 @@ public class WatchTests
     }
 
     [TestMethod]
+    public void Long_list_that_changes_all_the_time_comes_less_often()
+    {
+        // It is as expensive as it is long. Strangers must not keep us busy with it.
+        Pc.Plug("eth0", _network.Cable, "192.0.2.50/16");
+        var (id, port) = ((ushort)0, 0);
+        _network.Sent += message =>
+        {
+            if (message.Socket is { IsResponder: false }) (id, port) = ((ushort)((message.Bytes[0] << 8) | message.Bytes[1]), message.Source.Port);
+        };
+        using var watch = Watch();
+        _network.Advance(0.2);
+        TellAll(80);
+        _network.Advance(1);
+        Assert.IsTrue(watch.Lists.TryRead(out _));
+        var count = 0;
+        for (var i = 0; i < 75; i++)
+        {
+            if (i % 5 == 0) TellAll(81 + i); // They are only remembered when they answer again.
+            else Tell(1, 0, 81 + i);
+            _network.Advance(0.2);
+            if (!watch.Lists.TryRead(out var list)) continue;
+            Assert.HasCount(4096, list);
+            count++;
+        }
+        Assert.IsInRange(3, 5, count, "In 15 seconds");
+        _network.Advance(5);
+        Assert.IsTrue(watch.Lists.TryRead(out var last));
+        Assert.AreEqual(155, last.Max(static instance => instance.Port), "The last change is there too");
+
+        void TellAll(int servicePort)
+        {
+            for (var i = 0; i < 16 * 8; i++) Tell(1 + i / 8, i % 8, servicePort);
+        }
+
+        void Tell(int sender, int part, int servicePort)
+        {
+            var names = Enumerable.Range(0, 32).Select(n => $"{sender}-{part}-{n}.{Type}").ToArray();
+            _network.Send($"192.0.77.{sender}", 5353, Answer(id, [(Type, DnsType.Ptr)], [.. names.Select(static name => Ptr(Type, name)), .. names.Select(name => Srv(name, "x", servicePort)), .. names.Select(static name => Txt(name)), A("x", "192.0.77.1")]), "192.0.2.50", port);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(100)]
+    public void Service_whose_text_never_comes_stays_in_the_list(int count)
+    {
+        // Its text is asked for again and again. The service must not disappear meanwhile.
+        var names = Enumerable.Range(0, count).Select(static i => $"service {i}.{Type}").ToArray();
+        Respond(question => question.Type == DnsType.Ptr ? [.. names.Select(static name => Ptr(Type, name)), .. names.Select(static name => Srv(name, "x", 80)), A("x", "192.0.2.9")] : []);
+        using var watch = Watch();
+        var length = -1; // The first list can be empty.
+        for (var i = 0; i < 600; i++)
+        {
+            _network.Advance(0.1);
+            if (!watch.Lists.TryRead(out var list)) continue;
+            Assert.IsGreaterThan(length, list.Length, $"After {i / 10.0} s");
+            length = list.Length;
+        }
+        Assert.AreEqual(count, length);
+    }
+
+    [TestMethod]
     public void Services_of_a_card_that_goes_give_their_places_back()
     {
         for (var i = 0; i < 2; i++)
@@ -223,6 +285,7 @@ public class WatchTests
             Pc.Plug("eth0", _network.Cable, "192.0.2.50/24");
             _network.Advance(3); // The texts do not come.
         }
+        _network.Advance(1);
         Assert.IsTrue(watch.Lists.TryRead(out var list));
         Assert.HasCount(200, list);
     }
