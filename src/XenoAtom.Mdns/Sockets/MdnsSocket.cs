@@ -26,6 +26,8 @@ internal readonly record struct Peer(UInt128 Address, ushort Port, bool IsIPv4)
     /// <summary>Gets whether the address is only valid on one cable.</summary>
     internal bool IsLinkLocal => IsIPv4 ? Address >> 16 == 0xA9FE : Address >> 118 == 0x3FA;
 
+    internal bool IsLoopback => IsIPv4 ? Address >> 24 == 127 : Address == 1;
+
     internal static Peer Create(IPAddress address, int port)
     {
         Span<byte> bytes = stackalloc byte[16];
@@ -62,6 +64,9 @@ internal abstract class MdnsSocket : IDisposable
 {
     /// <summary>Gets whether only messages to the group arrive. They cannot come from another network, whatever their source says (RFC 6762, section 11).</summary>
     internal abstract bool IsGroupOnly { get; }
+
+    /// <summary>Gets the number of the card, or 0 when it is not known.</summary>
+    internal abstract long Index { get; }
 
     /// <summary>Sends a message, and does not wait. A message that is lost is no error, as in every network.</summary>
     /// <param name="message">The message.</param>

@@ -199,6 +199,9 @@ internal readonly ref struct DnsRecordRef
     /// <summary>Gets the port of a <see cref="DnsType.Srv"/>.</summary>
     internal int Port => BinaryPrimitives.ReadUInt16BigEndian(Data[4..]);
 
+    /// <summary>Gets the priority of a <see cref="DnsType.Srv"/> record. The lowest one comes first.</summary>
+    internal int Priority => BinaryPrimitives.ReadUInt16BigEndian(Data);
+
     /// <summary>Compares the data with the one of a record of the same type. Upper and lower case of names are the same.</summary>
     internal bool HasSameData(DnsRecord record)
     {

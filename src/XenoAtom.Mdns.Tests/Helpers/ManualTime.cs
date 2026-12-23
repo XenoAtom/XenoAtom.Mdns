@@ -78,6 +78,13 @@ internal sealed class ManualTime : TimeProvider
         }
     }
 
+    /// <summary>Moves the clock by a time that ends in any case, and lets the task end that waits for it.</summary>
+    internal async Task<T> FinishAsync<T>(Task<T> task, double seconds)
+    {
+        Advance(seconds);
+        return await task.WaitAsync(s_longestWait);
+    }
+
     /// <summary>Waits in real time until another thread has done something. The clock does not move.</summary>
     internal static async Task WaitUntilAsync(Func<bool> condition)
     {
@@ -115,13 +122,15 @@ internal sealed class ManualTime : TimeProvider
         Action? action;
         lock (_gate)
         {
-            if (!_queue.TryPeek(out var next, out var priority) || priority.Time > end) return false;
+            (ManualTimer? Timer, int Version, Action? Action) next;
+            (long Time, long Order) priority;
+            while (_queue.TryPeek(out next, out priority) && next.Timer is { } changed && changed.Version != next.Version) _queue.Dequeue(); // It was changed meanwhile, so the clock does not stop here.
+            if (_queue.Count == 0 || priority.Time > end) return false;
             _queue.Dequeue();
             Volatile.Write(ref _now, Math.Max(_now, priority.Time));
             action = next.Action;
             if (next.Timer is { } timer)
             {
-                if (timer.Version != next.Version) return true; // It was changed meanwhile.
                 timer.Version++;
                 timer.IsActive = false;
                 ActiveTimers--;

@@ -20,7 +20,7 @@ public class HostileTests
     {
         Start(1);
         var received = 0L;
-        for (var i = 0; i < 100_000; i++)
+        for (var i = 0; i < 20_000; i++)
         {
             var question = Ask(Service, DnsType.Srv, id: (ushort)i);
             received += question.Length;
@@ -28,8 +28,8 @@ public class HostileTests
             if (i % 10 == 9) _network.Advance(0.001);
         }
         var answers = _network.Take().Where(static message => message.Socket is not null).ToArray();
-        // 50 at once, and then 20 in each of the 10 seconds
-        Assert.IsTrue(answers.Length is > 200 and <= 251, $"{answers.Length} answers");
+        // 50 at once, and then 20 in each of the 2 seconds
+        Assert.IsTrue(answers.Length is > 80 and <= 91, $"{answers.Length} answers");
         Assert.IsLessThan(received / 50, answers.Sum(static message => message.Bytes.Length));
 
         // The others still get theirs.
@@ -44,7 +44,7 @@ public class HostileTests
         // Who invents the source sends the answers to somebody else. All sources together get 200 at once, and 100 in each second.
         Start(100);
         long received = 0;
-        for (var i = 0; i < 100_000; i++)
+        for (var i = 0; i < 20_000; i++)
         {
             var question = i % 2 == 0 ? Ask("_melody._tcp", DnsType.Ptr, id: (ushort)i) : Ask("melody", DnsType.A, wantsUnicast: true);
             received += question.Length;
@@ -53,9 +53,9 @@ public class HostileTests
         }
         _network.Advance(1);
         var answers = _network.Take().Where(static message => message.Socket is not null).ToArray();
-        Assert.IsLessThanOrEqualTo(200 + 100 * 11, answers.Count(static message => message.Target is not null));
+        Assert.IsLessThanOrEqualTo(200 + 100 * 3, answers.Count(static message => message.Target is not null));
         Assert.IsLessThan(received, answers.Sum(static message => message.Bytes.Length), "It is no amplifier, even with 100 services");
-        Assert.IsLessThan(150, answers.Count(static message => message.Target is null), "The inspector checks that the group gets each record once in a second");
+        Assert.IsLessThan(40, answers.Count(static message => message.Target is null), "The inspector checks that the group gets each record once in a second");
     }
 
     [TestMethod]

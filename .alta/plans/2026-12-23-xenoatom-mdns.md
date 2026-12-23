@@ -73,7 +73,7 @@ What is different from the first idea of this API:
 - **Reading a message:** no recursion, pointers in names only go back, at most 255 bytes for a name and 9,000 for a message. The numbers in the header never decide how much memory is taken. A broken message is ignored, and the reader has no exception for it.
 - **Who may speak:** only addresses of the same network (section 11). Answers count only from port 5353.
 - **No amplifier:** nothing is sent to an address outside of the network, and a flood of questions does not lead to a flood of answers.
-- **Limits** for the records of a sender, of a name and in total. The oldest go first, and a stranger cannot push out what was asked for.
+- **Limits** for the services of a sender, for the senders and in total. When there are too many, the sender with the most loses one, so a stranger cannot push out the others.
 - **Names are text of strangers:** they can contain any character, also those that control a terminal. The library says so in its documentation, and who shows them has to clean them.
 - **mDNS proves nothing.** Everybody in the network can claim every name. The documentation says it, and tells the reader to check a key or a certificate. Melody believes only the key.
 
@@ -82,7 +82,7 @@ What is different from the first idea of this API:
 - [x] 1. **The repository:** projects `src/XenoAtom.Mdns` and `src/XenoAtom.Mdns.Tests` for .NET 11, the solution, `AGENTS.md`, `CLAUDE.md`, the license, the readme, the CI and `dotnet-releaser.toml`, as in `XenoAtom.JsonRpc`. With the public API, its documentation comments and empty bodies: Melody builds against it from here on.
 - [x] 2. **`DnsMessage`,** with its tests and the fuzzer.
 - [x] 3. **A network in memory** for the tests: many machines and cards, with loss, doubled packets, wrong order and delay, and with a clock of the test.
-- [ ] 4. **The responder and the browser** on it, rule by rule. The responder is done.
+- [x] 4. **The responder and the browser** on it, rule by rule.
 - [ ] 5. **The real network:** sockets on Windows and Linux, cards that come and go, both IP versions.
 - [ ] 6. **Tests with the others,** in the table below.
 - [ ] 7. **Documents:** `readme.md`, `doc/`, and a small sample in `samples/` that lists and announces.

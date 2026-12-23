@@ -210,6 +210,9 @@ internal sealed class TestMachine : IMdnsSystem
         Update();
     }
 
+    /// <summary>Creates a browser.</summary>
+    internal MdnsBrowser CreateBrowser(double watchInterval = 10) => new(new MdnsBrowserOptions { Network = Network, WatchInterval = TimeSpan.FromSeconds(watchInterval) });
+
     /// <summary>Creates a responder that is not started.</summary>
     internal MdnsResponder CreateResponder(string hostName)
     {
@@ -261,6 +264,8 @@ internal sealed class TestSocket(TestNetwork network, TestMachine machine, Cable
     /// <summary>Gets what the library uses the socket for. It is the same for the next socket of the same card.</summary>
     internal object User => handler.Target!;
 
+    internal override long Index => machine.Network.Cards.FirstOrDefault(card => card.Name == cardName)?.Index ?? 0;
+
     internal override bool IsGroupOnly => isResponder && !machine.IsWindows;
 
     internal override SocketError Send(ReadOnlySpan<byte> message, Peer? target)
@@ -269,8 +274,21 @@ internal sealed class TestSocket(TestNetwork network, TestMachine machine, Cable
         if (machine.SendFault is not null) throw machine.SendFault;
         if (machine.SendErrors.TryGetValue(cardName, out var error)) return error;
         // A cable that is not there takes everything, as on most systems.
-        if (cable.Sockets.Contains(this)) cable.Send(new WireMessage(network.Time.Now, cable, this, address, target, message.ToArray()));
+        if (cable.Sockets.Contains(this)) cable.Send(new WireMessage(network.Time.Now, cable, this, target is { } peer ? GetSource(peer) : address, target, message.ToArray()));
         return SocketError.Success;
+    }
+
+    /// <summary>A machine with several addresses uses the one in the network of the target.</summary>
+    private Peer GetSource(Peer target)
+    {
+        if (machine.Network.Cards.FirstOrDefault(card => card.Name == cardName) is { } card)
+        {
+            foreach (var own in card.CardAddresses)
+            {
+                if (own.Contains(target)) return Peer.Create(own.Address, address.Port);
+            }
+        }
+        return address;
     }
 
     internal void Receive(WireMessage message)

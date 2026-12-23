@@ -4,6 +4,7 @@
 
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using XenoAtom.Mdns.Protocol;
 
 namespace XenoAtom.Mdns;
 
@@ -43,10 +44,9 @@ public sealed class MdnsBrowser
     /// <exception cref="OperationCanceledException">The search was cancelled.</exception>
     public async Task<MdnsInstance[]> FindAsync(string type, TimeSpan duration, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(type);
+        var question = BrowserQuestion.CreateForType(type, nameof(type));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(duration, TimeSpan.Zero);
-        await Task.Delay(duration, cancellationToken).ConfigureAwait(false);
-        return [];
+        return await RunAsync(question, duration, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Asks for one service by its name, and gives it as soon as it has answered.</summary>
@@ -64,11 +64,9 @@ public sealed class MdnsBrowser
     /// <exception cref="OperationCanceledException">The search was cancelled.</exception>
     public async Task<MdnsInstance?> ResolveAsync(string name, string type, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(name);
-        ArgumentException.ThrowIfNullOrEmpty(type);
+        var question = BrowserQuestion.CreateForInstance(name, nameof(name), type, nameof(type));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
-        await Task.Delay(timeout, cancellationToken).ConfigureAwait(false);
-        return null;
+        return (await RunAsync(question, timeout, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
     }
 
     /// <summary>
@@ -82,14 +80,22 @@ public sealed class MdnsBrowser
     /// <exception cref="OperationCanceledException">The stream was cancelled.</exception>
     public IAsyncEnumerable<MdnsInstance[]> WatchAsync(string type, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(type);
-        return WatchCoreAsync(cancellationToken);
+        return WatchCoreAsync(BrowserQuestion.CreateForType(type, nameof(type)), cancellationToken);
     }
 
-    private async IAsyncEnumerable<MdnsInstance[]> WatchCoreAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    private async Task<MdnsInstance[]> RunAsync(BrowserQuestion question, TimeSpan duration, CancellationToken cancellationToken)
     {
-        await Task.Delay(_options.WatchInterval, cancellationToken).ConfigureAwait(false);
-        yield return [];
-        await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var core = new BrowserCore(_options.Network, question, duration, _options.WatchInterval);
+        core.Start();
+        return await core.Result.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async IAsyncEnumerable<MdnsInstance[]> WatchCoreAsync(BrowserQuestion question, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var core = new BrowserCore(_options.Network, question, null, _options.WatchInterval);
+        core.Start();
+        await foreach (var list in core.Lists.ReadAllAsync(cancellationToken).ConfigureAwait(false)) yield return list;
     }
 }

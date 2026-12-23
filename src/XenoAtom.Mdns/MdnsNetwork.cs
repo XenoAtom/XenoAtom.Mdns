@@ -50,6 +50,9 @@ public sealed class MdnsNetwork
     /// <summary>Gets what opens the sockets.</summary>
     internal IMdnsSystem System { get; }
 
+    /// <summary>Gets whether somebody listens to <see cref="Changed"/>.</summary>
+    internal bool IsWatched => Volatile.Read(ref _changed) is not null;
+
     /// <summary>Occurs when <see cref="Cards"/> may have changed, on any thread. While nobody listens, the system is not watched.</summary>
     internal event Action Changed
     {

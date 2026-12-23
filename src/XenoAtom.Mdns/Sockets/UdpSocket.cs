@@ -42,7 +42,9 @@ internal sealed class UdpSocket : MdnsSocket
         _handler = handler;
         _isIPv4 = isIPv4;
         IsGroupOnly = isResponder && !OperatingSystem.IsWindows();
-        var index = isIPv4 ? 0 : UdpSystem.GetIndex(card);
+        // A responder needs the number only for IPv6. A browser gets IPv6 addresses also with IPv4, and those for one cable need it.
+        var index = isIPv4 && isResponder ? 0 : UdpSystem.GetIndex(card);
+        Index = index;
         if (!isIPv4 && index == 0) throw new InvalidOperationException($"the system does not say its number. Set {nameof(MdnsNetworkCard)}.{nameof(MdnsNetworkCard.Index)}.");
         var address = GetAddress(card, isIPv4, index);
         var group = isIPv4 ? Peer.GroupIPv4 : new IPAddress(Peer.GroupIPv6.GetAddressBytes(), index);
@@ -78,6 +80,8 @@ internal sealed class UdpSocket : MdnsSocket
     }
 
     internal override bool IsGroupOnly { get; }
+
+    internal override long Index { get; }
 
     internal override SocketError Send(ReadOnlySpan<byte> message, Peer? target)
     {

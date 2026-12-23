@@ -27,6 +27,12 @@ internal abstract class CardLink(IMdnsSystem system, MdnsNetworkCard card, bool 
     /// <summary>Gets what is wrong with the card, for a person.</summary>
     internal string? Problem { get; private set; }
 
+    /// <summary>Gets why the card could not be used the last time.</summary>
+    internal SocketError Error { get; private set; }
+
+    /// <summary>Gets the number of the card in the system, or 0 when it is not known.</summary>
+    internal long Index => _socket?.Index ?? 0;
+
     /// <summary>Gets when it is tried again to open the socket.</summary>
     internal long RetryTime { get; private set; }
 
@@ -65,11 +71,11 @@ internal abstract class CardLink(IMdnsSystem system, MdnsNetworkCard card, bool 
         }
         catch (SocketException exception)
         {
-            Fail(now, exception.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"another program uses the port {Peer.MdnsPort} and does not share it" : exception.Message);
+            Fail(now, exception.SocketErrorCode, exception.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"another program uses the port {Peer.MdnsPort} and does not share it" : exception.Message);
         }
         catch (InvalidOperationException exception)
         {
-            Fail(now, exception.Message);
+            Fail(now, SocketError.AddressNotAvailable, exception.Message);
         }
         return false;
     }
@@ -84,7 +90,7 @@ internal abstract class CardLink(IMdnsSystem system, MdnsNetworkCard card, bool 
             _retryDelay = s_firstRetry;
             return true;
         }
-        Fail(now, new SocketException((int)error).Message);
+        Fail(now, error, new SocketException((int)error).Message);
         return false;
     }
 
@@ -102,9 +108,10 @@ internal abstract class CardLink(IMdnsSystem system, MdnsNetworkCard card, bool 
     /// <summary>Takes a message, on any thread. The socket can already be closed.</summary>
     protected abstract void OnMessage(ReadOnlySpan<byte> message, Peer source);
 
-    private void Fail(long now, string reason)
+    private void Fail(long now, SocketError error, string reason)
     {
         Close();
+        Error = error;
         Problem = $"The network card {Card.Name} cannot be used with {(IsIPv4 ? "IPv4" : "IPv6")}: {reason}";
         RetryTime = now + _retryDelay;
         _retryDelay = Math.Min(2 * _retryDelay, s_longestRetry);
