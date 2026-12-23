@@ -17,6 +17,7 @@
     <Authors>Alexandre Mutel</Authors>
     <PackageTags>mdns;dns-sd;bonjour;avahi;zeroconf;service-discovery;multicast;nativeaot</PackageTags>
     <PackageReadmeFile>readme.md</PackageReadmeFile>
+    <PackageIcon>XenoAtom.Mdns.png</PackageIcon>
     <PackageProjectUrl>https://github.com/XenoAtom/XenoAtom.Mdns</PackageProjectUrl>
     <PackageLicenseExpression>BSD-2-Clause</PackageLicenseExpression>
     <!--Add support for sourcelink-->
@@ -27,6 +28,7 @@
 
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)../../readme.md" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../../img/XenoAtom.Mdns.png" Pack="true" PackagePath="/" />
   </ItemGroup>
 
   <ItemGroup>

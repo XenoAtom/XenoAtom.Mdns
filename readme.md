@@ -1,5 +1,7 @@
 # XenoAtom.Mdns [![ci](https://github.com/XenoAtom/XenoAtom.Mdns/actions/workflows/ci.yml/badge.svg)](https://github.com/XenoAtom/XenoAtom.Mdns/actions/workflows/ci.yml) [![NuGet](https://img.shields.io/nuget/v/XenoAtom.Mdns.svg)](https://www.nuget.org/packages/XenoAtom.Mdns/)
 
+<img align="right" width="160px" height="160px" src="https://raw.githubusercontent.com/XenoAtom/XenoAtom.Mdns/main/img/XenoAtom.Mdns.png">
+
 XenoAtom.Mdns announces and finds services in the local network, without a server and without a configuration. One program says "I am `lab-pc`, a `_sample._tcp` service on port 7700", and another one finds it.
 
 It uses mDNS ([RFC 6762](https://www.rfc-editor.org/rfc/rfc6762)) and DNS-SD ([RFC 6763](https://www.rfc-editor.org/rfc/rfc6763)), as Bonjour and Avahi do.

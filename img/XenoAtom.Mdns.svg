@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">XenoAtom.Mdns</title>
+  <desc id="desc">Four machines in a ring without a center. An orange one calls out, and its call reaches the next blue one.</desc>
+  <!-- After a change, export the PNG: inkscape XenoAtom.Mdns.svg -o XenoAtom.Mdns.png -w 512 -h 512 -->
+  <defs>
+    <!-- Each call is strong at its machine, and light where it arrives. -->
+    <linearGradient id="orange" x1="66" y1="195" x2="334" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F0430C"/>
+      <stop offset="0.45" stop-color="#FF8F25"/>
+      <stop offset="1" stop-color="#FFD05E"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="66" y1="195" x2="334" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0D3BC1"/>
+      <stop offset="0.45" stop-color="#1C78F7"/>
+      <stop offset="1" stop-color="#5CD6FF"/>
+    </linearGradient>
+
+    <!-- A machine and its call. The outer arc belongs to the circle around all four (radius 252). The inner one follows
+         the next machine at a distance of 39, and goes over into the circle of this one (radius 93) without a corner. -->
+    <path id="call" d="M77.81 77.81A252 252 0 0 1 333.85 16.33A131.86 131.86 0 0 0 236.57 143.57A93 93 0 1 1 77.81 77.81Z"/>
+  </defs>
+
+  <use href="#call" fill="url(#orange)"/>
+  <use href="#call" fill="url(#blue)" transform="rotate(90 256 256)"/>
+  <use href="#call" fill="url(#blue)" transform="rotate(180 256 256)"/>
+  <use href="#call" fill="url(#blue)" transform="rotate(270 256 256)"/>
+
+  <circle cx="143.57" cy="143.57" r="38" fill="#FFF3C4"/>
+  <circle cx="368.43" cy="143.57" r="38" fill="#BFEFFF"/>
+  <circle cx="368.43" cy="368.43" r="38" fill="#BFEFFF"/>
+  <circle cx="143.57" cy="368.43" r="38" fill="#BFEFFF"/>
+</svg>
